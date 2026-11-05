@@ -1,0 +1,94 @@
+"""The calendar: meetings in a bounded window, and one meeting. Only reads.
+
+Recurring meetings: Outlook lists each occurrence only when the calendar's Items have IncludeRecurrences = True. That
+is the one assignment the reader makes (readonly.allow_recurrences), on the in-memory list, never saved. A meeting
+that repeats with no end then has occurrences forever, so the list is used exactly as Microsoft documents: sorted by
+Start, IncludeRecurrences, restricted to the window, walked with GetFirst/GetNext only up to MAX_RESULTS and only
+until a meeting starts after the window ends. Its Count is never read (it would be endless).
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+
+from .. import sanitize
+from ..config import Config
+from ..readonly import ReadOnly, allow_recurrences
+from . import (CALENDAR, ReaderError, allowed_folder, check_entry_id, count, jet_date, local, namespace, walk,
+               window)
+
+LOOK_FACTOR = 4
+
+
+def _start(start: str | None, config: Config) -> datetime:
+    """The window's start: midnight of `start` (YYYY-MM-DD, default today), at most OUTLOOK_READER_MAX_DAYS away."""
+    today = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
+    if not start:
+        return today
+    try:
+        day = datetime.strptime(str(start).strip()[:10], "%Y-%m-%d").astimezone()
+    except ValueError:
+        raise ReaderError("start is a date like 2026-11-05.") from None
+    if abs((day - today).days) > config.max_days:
+        raise ReaderError(f"start must be within {config.max_days} days of today (OUTLOOK_READER_MAX_DAYS).")
+    return day
+
+
+def summary(item: ReadOnly) -> dict:
+    start, end = local(item.Start), local(item.End)
+    return {"entry_id": str(item.EntryID), "subject": sanitize.field(item.Subject, 300),
+            "start": start.isoformat() if start else None, "end": end.isoformat() if end else None,
+            "all_day": bool(item.AllDayEvent), "location": sanitize.field(item.Location, 300),
+            "organizer": sanitize.field(item.Organizer, 200), "recurring": bool(item.IsRecurring),
+            "response": int(item.MeetingResponseStatus or 0)}
+
+
+def calendar_folder(ns: ReadOnly, config: Config) -> ReadOnly:
+    folder = ns.GetDefaultFolder(CALENDAR)
+    allowed_folder(config, folder)
+    return folder
+
+
+def list_events(outlook: ReadOnly, config: Config, start: str | None = None, days: int | None = None,
+                limit: int | None = None) -> dict:
+    """The meetings from `start` (default today) for `days` days (default 14, at most OUTLOOK_READER_MAX_DAYS), each
+    occurrence of a recurring one on its own, at most `limit`."""
+    ns = namespace(outlook)
+    begin = _start(start, config)
+    days, limit = window(days, config, 14), count(limit, config)
+    end = begin + timedelta(days=days)
+    items = calendar_folder(ns, config).Items
+    items.Sort("[Start]")
+    with allow_recurrences():
+        items.IncludeRecurrences = True
+    occurrences = items.Restrict(f"[Start] < '{jet_date(end)}' AND [End] > '{jet_date(begin)}'")
+    found = []
+    for item in walk(occurrences, limit * LOOK_FACTOR):
+        starts, ends = local(item.Start), local(item.End)
+        if starts is None or starts >= end:
+            break   # sorted by start: nothing later is in the window
+        if ends is not None and ends <= begin:
+            continue
+        found.append(summary(item))
+        if len(found) >= limit:
+            break
+    return {"start": begin.date().isoformat(), "days": days, "events": found}
+
+
+def get_event(outlook: ReadOnly, config: Config, entry_id: str) -> dict:
+    """One meeting with its attendees and notes (marked as someone else's words). Refused when it isn't in the
+    calendar or is further from today than OUTLOOK_READER_MAX_DAYS."""
+    ns = namespace(outlook)
+    item = ns.GetItemFromID(check_entry_id(entry_id))
+    calendar = calendar_folder(ns, config)
+    if str(item.Parent.EntryID) != str(calendar.EntryID):
+        raise ReaderError("That item isn't in the calendar the reader may read.")
+    start = local(item.Start)
+    if start is not None and abs((start - datetime.now().astimezone()).days) > config.max_days:
+        raise ReaderError(f"That meeting is more than {config.max_days} days from today (OUTLOOK_READER_MAX_DAYS).")
+    out = summary(item)
+    notes = sanitize.limit(sanitize.body_text(item.Body or ""), config.max_body_chars)
+    out.update(required=sanitize.field(item.RequiredAttendees, 2000),
+               optional=sanitize.field(item.OptionalAttendees, 2000),
+               notes=sanitize.wrap_untrusted(notes, "meeting notes"))
+    return out

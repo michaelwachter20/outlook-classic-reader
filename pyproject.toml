@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "outlook-classic-reader"
+version = "0.1.0"
+description = "A strictly read-only MCP server for the Outlook Classic open on this computer"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.12"
+dependencies = [
+  "pywin32>=306",
+  "mcp>=1.20,<2",
+]
+classifiers = ["Operating System :: Microsoft :: Windows", "Programming Language :: Python :: 3.12"]
+
+[project.scripts]
+outlook-classic-reader = "outlook_reader_mcp.entrypoint:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+outlook_reader_mcp = ["ui/*.html"]

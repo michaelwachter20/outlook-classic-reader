@@ -1,0 +1,18 @@
+{
+  "name": "outlook-classic-reader",
+  "title": "Outlook Classic Reader",
+  "version": "0.1.0",
+  "description": "Reads the Outlook Classic open on this computer, strictly read-only: for Claude, and for matching Outlook folders to jobs.",
+  "analyzer": ">=0.3.3",
+  "python": ".venv/Scripts/python.exe",
+  "pages": [
+    {"key": "outlook-reader-check", "title": "Check the Outlook reader",
+     "what": "Whether Outlook Classic is open and signed by Microsoft, who is signed in, and what the reader may read. It only reads.",
+     "module": "outlook_reader_mcp.pages", "command": "check", "job": "none", "button": "Check"},
+    {"key": "outlook-reader-folders", "title": "Outlook's folders",
+     "what": "The Outlook folders that can be matched to jobs, with how many messages each holds. Outlook must be open.",
+     "module": "outlook_reader_mcp.pages", "command": "folders", "job": "none", "button": "Show"}
+  ],
+  "mcp_server": {"name": "outlook-classic-reader", "module": "outlook_reader_mcp"},
+  "mail_source": {"module": "outlook_reader_mcp.export"}
+}

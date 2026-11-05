@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Outlook message</title>
+<!--COMMON-->
+</head>
+<body>
+<header><h1 id="title">Message</h1></header>
+<p class="note">Read-only: this message is shown as text and stays as it is in Outlook.</p>
+<div id="mail"></div>
+<script>
+  onResult = mail => {
+    document.getElementById("title").textContent = mail.subject || "(no subject)";
+    const where = document.getElementById("mail");
+    where.replaceChildren(
+      el("p", `From ${mail.from || ""} <${mail.from_address || ""}>, ${when(mail.received)}`, "note"),
+      el("p", `To ${mail.to || ""}${mail.cc ? "; Cc " + mail.cc : ""}`, "note"),
+      el("p", "Folder: " + (mail.folder || ""), "note"));
+    const files = mail.attachment_list || [];
+    if (files.length) {
+      where.append(el("p", "Attachments: " + files.map(a => `${a.name} (${Math.round((a.size || 0) / 1024)} KB)`)
+        .join("; "), "note"));
+    }
+    where.append(el("pre", mail.body));
+  };
+</script>
+</body>
+</html>

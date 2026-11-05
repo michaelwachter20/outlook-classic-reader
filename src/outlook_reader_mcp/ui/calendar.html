@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Outlook calendar</title>
+<!--COMMON-->
+</head>
+<body>
+<header><h1 id="title">Calendar</h1><button id="refresh" type="button">Refresh</button></header>
+<p class="note">Read-only: nothing here changes the calendar.</p>
+<ul id="list"></ul>
+<div id="open"></div>
+<script>
+  let shown = {};
+  const list = document.getElementById("list"), open = document.getElementById("open");
+  function render(result) {
+    shown = result || {};
+    document.getElementById("title").textContent = `Calendar from ${shown.start || "today"} (${shown.days || 14} days)`;
+    list.replaceChildren();
+    for (const e of shown.events || []) {
+      const row = el("li");
+      const what = el("div", undefined, "what");
+      what.append(el("div", e.subject || "(no subject)", "subject"),
+                  el("div", [e.location, e.organizer].filter(Boolean).join(" · "), "who"));
+      const button = el("button", "Details");
+      button.type = "button";
+      button.addEventListener("click", () => {
+        callTool("outlook_get_event", { entry_id: e.entry_id }).then(m => {
+          open.replaceChildren(el("h2", m.subject || "(no subject)"),
+            el("p", `${when(m.start)} to ${when(m.end)}; ${m.required || ""}`, "note"), el("pre", m.notes));
+        }).catch(error => showError(open, error));
+      });
+      row.append(what, el("span", e.all_day ? "all day" : when(e.start), "when"), button);
+      list.append(row);
+    }
+    if (!(shown.events || []).length) list.append(el("li", "No meetings.", "note"));
+  }
+  onResult = render;
+  document.getElementById("refresh").addEventListener("click", () => {
+    callTool("outlook_list_events", { start: shown.start, days: shown.days }).then(render)
+      .catch(error => showError(list, error));
+  });
+</script>
+</body>
+</html>

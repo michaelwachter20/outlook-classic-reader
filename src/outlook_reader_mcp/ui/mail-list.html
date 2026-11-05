@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Outlook messages</title>
+<!--COMMON-->
+</head>
+<body>
+<header><h1 id="title">Messages</h1><button id="refresh" type="button">Refresh</button></header>
+<p class="note">Read-only: nothing here changes Outlook. Opening a message here leaves it unread.</p>
+<ul id="list"></ul>
+<div id="open"></div>
+<script>
+  let shown = {};
+  const list = document.getElementById("list"), open = document.getElementById("open");
+  function render(result) {
+    shown = result || {};
+    document.getElementById("title").textContent =
+      (shown.query ? `"${shown.query}" in ` : "") + (shown.folder || "Inbox") + (shown.days ? ` (last ${shown.days} days)` : "");
+    list.replaceChildren();
+    for (const m of shown.messages || []) {
+      const row = el("li", undefined, m.unread ? "unread" : "");
+      const what = el("div", undefined, "what");
+      what.append(el("div", m.subject || "(no subject)", "subject"), el("div", m.from, "who"));
+      const button = el("button", "Open");
+      button.type = "button";
+      button.addEventListener("click", () => {
+        open.replaceChildren(el("p", "Opening...", "note"));
+        callTool("outlook_get_mail", { entry_id: m.entry_id }).then(mail => {
+          open.replaceChildren(el("h2", mail.subject || "(no subject)"),
+            el("p", `${mail.from} <${mail.from_address || ""}>, ${when(mail.received)}`, "note"),
+            el("p", (mail.attachment_list || []).map(a => a.name).join("; "), "note"),
+            el("pre", mail.body));
+        }).catch(error => showError(open, error));
+      });
+      row.append(what, el("span", when(m.received), "when"), button);
+      list.append(row);
+    }
+    if (!(shown.messages || []).length) list.append(el("li", "No messages.", "note"));
+  }
+  onResult = render;
+  document.getElementById("refresh").addEventListener("click", () => {
+    const again = shown.query
+      ? callTool("outlook_search_mails", { query: shown.query, folder: shown.folder, days: shown.days })
+      : callTool("outlook_list_mails", { folder: shown.folder, days: shown.days });
+    again.then(render).catch(error => showError(list, error));
+  });
+</script>
+</body>
+</html>
