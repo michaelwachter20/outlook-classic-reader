@@ -153,9 +153,13 @@ def build(config: Config, bridge: Bridge | None = None) -> FastMCP:
             return await run("outlook_search_contacts", {"query": query, "limit": limit},
                              lambda o: contacts.search_contacts(o, config, query, limit))
 
-    for name, uri in VIEWS.items():
-        def page(name=name) -> str:
+    def page_of(name: str) -> Callable[[], str]:
+        # A function without parameters: FastMCP takes any parameter for a part of a URI template.
+        def page() -> str:
             return view(name)
 
-        server.resource(uri, name=f"outlook-reader-{name}", mime_type=UI_MIME)(page)
+        return page
+
+    for name, uri in VIEWS.items():
+        server.resource(uri, name=f"outlook-reader-{name}", mime_type=UI_MIME)(page_of(name))
     return server
