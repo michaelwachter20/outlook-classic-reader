@@ -118,7 +118,8 @@ def allowed_folder(config: Config, folder: ReadOnly, ns: ReadOnly) -> str:
     default = default_store(ns)
     shown = display_path(path, store, default)
     if not config.folder_allowed(path, store, store.lower() == default.lower()):
-        raise ReaderError(f"The folder {shown} is outside the folders this reader may read (OUTLOOK_READER_FOLDERS).")
+        raise ReaderError(f"The folder {shown} is outside the folders this reader may read: "
+                          f"{config.folders_text()}. A job's folder is linked in Project Analyzer, by the person.")
     return shown
 
 

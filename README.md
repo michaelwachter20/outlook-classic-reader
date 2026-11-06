@@ -46,6 +46,7 @@ system settings > Environment Variables*), they also limit what Project Analyzer
 | Variable | Default | |
 |---|---|---|
 | `OUTLOOK_READER_FOLDERS` | every mail folder and the default calendar | folders it may read, `;` between them, each with its subfolders: `Inbox/Projects; Calendar`. Written plainly they mean your own (default) mailbox; a folder in a shared or delegated mailbox or a `.pst` is written with it: `//robin@example.com/Inbox/Projects` |
+| `OUTLOOK_READER_FOLDERS_FILE` | none | the job list: only the folders you linked to jobs in Project Analyzer, which keeps the list up to date (`<shared>\outlook-reader-folders.json`). A folder you link is readable at once, one you unlink no longer; while the list is missing, nothing is. Project Analyzer sets it when it adds this reader to Claude, so Claude reads only mail you've said belongs to a job. The calendar isn't readable under it |
 | `OUTLOOK_READER_MAX_DAYS` | 365 | how far back (mail) or around today (calendar), 1 to 365 |
 | `OUTLOOK_READER_MAX_BODY_CHARS` | 20000 | most of one body given to the AI, 200 to 20000 |
 | `OUTLOOK_READER_MAX_RESULTS` | 50 | most items one call returns, 1 to 50 |

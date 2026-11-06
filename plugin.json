@@ -8,11 +8,11 @@
   "pages": [
     {"key": "outlook-reader-check", "title": "Check the Outlook reader",
      "what": "Whether Outlook Classic is open and signed by Microsoft, who is signed in, and what the reader may read. It only reads.",
-     "module": "outlook_reader_mcp.pages", "command": "check", "job": "none", "button": "Check"},
+     "module": "outlook_reader_mcp.pages", "command": "check", "job": "none", "button": "Check", "group": "Outlook"},
     {"key": "outlook-reader-folders", "title": "Outlook's folders",
      "what": "The Outlook folders that can be matched to jobs, with how many messages each holds. Outlook must be open.",
-     "module": "outlook_reader_mcp.pages", "command": "folders", "job": "none", "button": "Show"}
+     "module": "outlook_reader_mcp.pages", "command": "folders", "job": "none", "button": "Show", "group": "Outlook"}
   ],
-  "mcp_server": {"name": "outlook-classic-reader", "module": "outlook_reader_mcp"},
+  "mcp_server": {"name": "outlook-classic-reader", "module": "outlook_reader_mcp", "job_folders_env": "OUTLOOK_READER_FOLDERS_FILE"},
   "mail_source": {"module": "outlook_reader_mcp.export"}
 }

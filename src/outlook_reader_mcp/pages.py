@@ -32,7 +32,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Outlook Classic is open and signed by Microsoft. Signed in: {me['user']}.")
             for item in me["accounts"]:
                 print(f"  account: {item['name']} ({item['type']})")
-            print(f"Reads: {'; '.join(config.folders) if config.folders else 'every mail folder and the calendar'}, "
+            print(f"Reads: {config.folders_text()}, "
                   f"at most {config.max_days} days back. It only reads: nothing in Outlook is ever changed.")
             audit.record("page.check", {}, len(me["accounts"]))
         else:

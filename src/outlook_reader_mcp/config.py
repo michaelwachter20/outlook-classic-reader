@@ -4,6 +4,12 @@
                                     its subfolders, in the default mailbox; one in another mailbox is written with it
                                     ("//robin@example.com/Inbox"). Default: every mail folder of every mailbox and
                                     the default calendar.
+    OUTLOOK_READER_FOLDERS_FILE     a list of the folders the person has said belong to a job, kept by Project
+                                    Analyzer (each job's linked Outlook folders). The reader may read only those, and
+                                    only within OUTLOOK_READER_FOLDERS when that is set too. It is read again whenever
+                                    it changes, so a folder linked later is readable at once; while the list is
+                                    missing or can't be read, nothing is readable. The calendar isn't a job folder, so
+                                    it isn't readable under this limit.
     OUTLOOK_READER_MAX_DAYS         how far back (mail) or around today (calendar) it reads: 1 to 365 (default 365)
     OUTLOOK_READER_MAX_BODY_CHARS   the most of one body handed to the AI: 200 to 20000 (default 20000)
     OUTLOOK_READER_MAX_RESULTS      the most items one call returns: 1 to 50 (default 50)
@@ -17,7 +23,9 @@ typing slip never quietly reads more than you meant.
 
 from __future__ import annotations
 
+import json
 import os
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping
@@ -26,7 +34,7 @@ PREFIX = "OUTLOOK_READER_"
 # The defaults are also the ceilings: a setting may lower them, never raise them.
 MAX_DAYS, MAX_BODY_CHARS, MAX_RESULTS = 365, 20_000, 50
 MIN_BODY_CHARS = 200
-KNOWN = {"FOLDERS", "MAX_DAYS", "MAX_BODY_CHARS", "MAX_RESULTS", "ENABLE_CONTACTS", "EXIT_WITH_OUTLOOK", "AUDIT_LOG"}
+KNOWN = {"FOLDERS", "FOLDERS_FILE", "MAX_DAYS", "MAX_BODY_CHARS", "MAX_RESULTS", "ENABLE_CONTACTS", "EXIT_WITH_OUTLOOK", "AUDIT_LOG"}
 
 
 class ConfigError(ValueError):
@@ -42,6 +50,19 @@ class Config:
     enable_contacts: bool = False
     exit_with_outlook: bool = False
     audit_log: Path | None = None
+    folders_file: Path | None = None            # None: no job list; else only the folders it names
+
+    def folders_text(self) -> str:
+        """What the folder limits allow, in words, for whoami and the check page."""
+        said = []
+        if self.folders_file is not None:
+            linked = job_folders(self.folders_file)
+            said.append("only the Outlook folders linked to jobs in Project Analyzer: "
+                        + ("; ".join(e["path"] + ("" if e["subfolders"] else " (without its subfolders)")
+                                     for e in linked) if linked else "none is linked yet"))
+        if self.folders is not None:
+            said.append("within " + "; ".join(self.folders))
+        return ", ".join(said) if said else "every mail folder and the calendar"
 
     def folder_allowed(self, path: str, store: str = "", default_store: bool = True) -> bool:
         """True when the folder `path` ("Inbox/Projects/1234 Elm St") of the mailbox `store` is one of `folders` or
@@ -58,17 +79,62 @@ class Config:
         True
         >>> Config().folder_allowed("Sent Items")
         True
+
+        With a job list (folders_file), a folder must also be on it: one of a job's linked folders, or inside one that
+        is linked with its subfolders.
         """
-        if self.folders is None:
-            return True
-        key = folder_key(path)
-        for entry in self.folders:
-            mailbox, folder = split_mailbox(entry)
-            if (mailbox.lower() == str(store).lower()) if mailbox else default_store:
-                wanted = folder_key(folder)
-                if key == wanted or key.startswith(wanted + "/"):
-                    return True
+        if self.folders is not None and not any(_covers(entry, True, path, store, default_store)
+                                                for entry in self.folders):
+            return False
+        if self.folders_file is not None:
+            return any(_covers(entry["path"], entry["subfolders"], path, store, default_store)
+                       for entry in job_folders(self.folders_file))
+        return True
+
+
+def _covers(entry: str, subfolders: bool, path: str, store: str, default_store: bool) -> bool:
+    """True when the folder `entry` ("Inbox/Projects", "//robin@example.com/Inbox") is the folder `path` of the
+    mailbox `store`, or holds it and `subfolders` is True.
+
+    >>> _covers("Inbox/Projects", True, "Inbox/Projects/Elm St", "", True)
+    True
+    >>> _covers("Inbox/Projects", False, "Inbox/Projects/Elm St", "", True)
+    False
+    """
+    mailbox, folder = split_mailbox(entry)
+    if not ((mailbox.lower() == str(store).lower()) if mailbox else default_store):
         return False
+    key, wanted = folder_key(path), folder_key(folder)
+    return key == wanted or (subfolders and key.startswith(wanted + "/"))
+
+
+_job_lists: dict[str, tuple[tuple, list[dict]]] = {}
+_job_lists_lock = threading.Lock()
+
+
+def job_folders(path: Path) -> list[dict]:
+    """The folders on a job list (OUTLOOK_READER_FOLDERS_FILE): [{"path", "subfolders"}]. The file is JSON,
+    {"folders": [{"path": "Inbox/Projects/1234 Elm St", "subfolders": true}, ...]}, written by Project Analyzer. It is
+    read again whenever its size or time changes. A list that is missing or can't be read gives [] (nothing is
+    readable), so a broken list never widens what the reader reads."""
+    try:
+        stat = os.stat(path)
+        signature = (stat.st_mtime_ns, stat.st_size)
+    except OSError:
+        return []
+    with _job_lists_lock:
+        kept = _job_lists.get(str(path))
+        if kept and kept[0] == signature:
+            return kept[1]
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        found = [{"path": str(e["path"]), "subfolders": e.get("subfolders", True) is not False}
+                 for e in data.get("folders", []) if isinstance(e, dict) and folder_key(str(e.get("path", "")))]
+    except (OSError, ValueError, TypeError, AttributeError, KeyError):
+        found = []
+    with _job_lists_lock:
+        _job_lists[str(path)] = (signature, found)
+    return found
 
 
 def split_mailbox(entry: str) -> tuple[str, str]:
@@ -144,6 +210,9 @@ def load(environ: Mapping[str, str] | None = None) -> Config:
             raise ConfigError(f"{PREFIX}FOLDERS: folder paths separated by \";\", like \"Inbox/Projects; Calendar\".")
         folders = tuple(parts)
     log = environ.get(PREFIX + "AUDIT_LOG")
+    listed = (environ.get(PREFIX + "FOLDERS_FILE") or "").strip()
+    if listed and not Path(listed).is_absolute():
+        raise ConfigError(f"{PREFIX}FOLDERS_FILE must be a full path, not {listed!r}.")
     return Config(
         folders=folders,
         max_days=_number(environ, "MAX_DAYS", 1, MAX_DAYS),
@@ -152,4 +221,5 @@ def load(environ: Mapping[str, str] | None = None) -> Config:
         enable_contacts=_switch(environ, "ENABLE_CONTACTS"),
         exit_with_outlook=_switch(environ, "EXIT_WITH_OUTLOOK"),
         audit_log=Path(log.strip()) if log and log.strip() else default_audit_log(),
+        folders_file=Path(listed) if listed else None,
     )

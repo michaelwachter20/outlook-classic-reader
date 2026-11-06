@@ -13,6 +13,10 @@ First version.
 - Limits by environment variable that can only narrow; an audit log of every call without mail content.
 - The mail source for Project Analyzer (`export.py`): a folder's messages as JSON lines, attachments read in memory.
 - Project Analyzer plug-in: `plugin.json` with two pages (check the reader, Outlook's folders).
+- **Job folders only:** `OUTLOOK_READER_FOLDERS_FILE` limits the reader to the folders linked to jobs in Project
+  Analyzer, a list it keeps; read again whenever it changes; missing or broken, nothing is readable. Project
+  Analyzer sets it when it adds the reader to Claude (`job_folders_env` in `plugin.json`). The two pages go under
+  the window's Outlook group.
 
 From a review before the first use:
 - The export sends what Project Analyzer hasn't got, by Message-ID (`--known-stdin`), not what arrived after a date:

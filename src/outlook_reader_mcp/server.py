@@ -94,7 +94,7 @@ def build(config: Config, bridge: Bridge | None = None) -> FastMCP:
     async def outlook_whoami() -> dict:
         """The Outlook user and accounts, and this reader's limits."""
         result = await run("outlook_whoami", {}, account.whoami)
-        result["limits"] = {"folders": list(config.folders) if config.folders else "all mail folders and the calendar",
+        result["limits"] = {"folders": config.folders_text(),
                             "max_days": config.max_days, "max_results": config.max_results,
                             "max_body_chars": config.max_body_chars, "contacts": config.enable_contacts,
                             "read_only": True, "version": __version__}

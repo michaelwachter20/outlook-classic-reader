@@ -2,6 +2,7 @@
 contacts; the limits applied; nothing in Outlook changed."""
 
 import unittest
+from pathlib import Path
 from datetime import datetime, timedelta
 
 import fakecom
@@ -36,6 +37,37 @@ class ClientTest(unittest.TestCase):
         found = folders.list_folders(self.app, shared)
         self.assertEqual([f["path"] for f in found["folders"]],
                          ["//Shared Projects/Inbox", "//Shared Projects/Inbox/Projects"])
+
+    def test_job_list(self):
+        import json
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as home:
+            listed = os.path.join(home, "outlook-reader-folders.json")
+            config = configuration.load({"OUTLOOK_READER_FOLDERS_FILE": listed})
+            found = folders.list_folders(self.app, config)
+            self.assertEqual((found["folders"], found["calendar"]), ([], None),
+                             "no job list yet: nothing is readable, not everything")
+            with self.assertRaises(ReaderError):
+                mail.list_mails(self.app, config, "Inbox", days=30)
+            Path(listed).write_text(json.dumps({"folders": [
+                {"path": "Inbox/Projects", "subfolders": False},
+                {"path": "//Shared Projects/Inbox/Projects", "subfolders": True}]}), encoding="utf-8")
+            self.assertEqual([f["path"] for f in folders.list_folders(self.app, config)["folders"]],
+                             ["Inbox/Projects", "//Shared Projects/Inbox/Projects"],
+                             "a folder linked later is readable at once; one linked alone keeps its subfolders out")
+            self.assertIn("without its subfolders", config.folders_text())
+            with self.assertRaises(ReaderError):
+                mail.list_mails(self.app, config, "Inbox/Projects/Elm St", days=30)
+            mail.list_mails(self.app, config, "Inbox/Projects", days=30)
+            both = configuration.load({"OUTLOOK_READER_FOLDERS_FILE": listed, "OUTLOOK_READER_FOLDERS": "Inbox"})
+            self.assertEqual([f["path"] for f in folders.list_folders(self.app, both)["folders"]], ["Inbox/Projects"],
+                             "with both limits, a folder must be in both")
+            Path(listed).write_text("{not json", encoding="utf-8")
+            self.assertEqual(folders.list_folders(self.app, config)["folders"], [],
+                             "a broken list never widens what is read")
+        with self.assertRaises(configuration.ConfigError):
+            configuration.load({"OUTLOOK_READER_FOLDERS_FILE": "relative.json"})
 
     def test_other_mailbox_items(self):
         listed = mail.list_mails(self.app, self.config, "//Shared Projects/Inbox/Projects", days=30)

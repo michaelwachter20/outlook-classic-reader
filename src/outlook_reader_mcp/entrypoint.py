@@ -28,6 +28,7 @@ def main() -> int:
     if config.exit_with_outlook:
         bridge.watch_outlook(lambda: os._exit(0))
     audit.record("start", {"folders": ";".join(config.folders or ()), "max_days": config.max_days,
+                           "job_list": str(config.folders_file or ""),
                            "contacts": config.enable_contacts})
     build(config, bridge).run("stdio")
     return 0
