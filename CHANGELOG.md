@@ -13,3 +13,17 @@ First version.
 - Limits by environment variable that can only narrow; an audit log of every call without mail content.
 - The mail source for Project Analyzer (`export.py`): a folder's messages as JSON lines, attachments read in memory.
 - Project Analyzer plug-in: `plugin.json` with two pages (check the reader, Outlook's folders).
+
+From a review before the first use:
+- The export sends what Project Analyzer hasn't got, by Message-ID (`--known-stdin`), not what arrived after a date:
+  mail filed into a job's folder late is read, and a message that couldn't be read comes again.
+- An item Outlook won't give (or an undeliverable report, or a meeting item without To and Cc) no longer stops a
+  folder: properties an item hasn't got read as empty, and a message whose body can't be read is skipped and named.
+- Recurring meetings: `outlook_get_event` reads one occurrence by its start; a series begun over a year ago that still
+  runs isn't refused.
+- HTML mail is turned into text from its HTML (Outlook's plain version keeps hidden text); more ways of hiding text are
+  caught; Unicode tag characters and look-alike markers are removed.
+- Folder limits name a mailbox: plain paths mean your own; other mailboxes' items open with their store id.
+- The signature check pins Microsoft's own root certificates.
+- The export caps attachment bytes per message, has a stall watchdog instead of a 4-hour limit, and counts the mail
+  older than the day limit.

@@ -23,7 +23,8 @@ Deleted Items and Drafts: at the end, none of them may have changed.
 8. A message with an HTML body and a signature: text only, no hidden text, no link opened.
 9. `outlook_list_events` for 14 days, with a recurring meeting in your calendar: each occurrence listed; at most 50.
    Ask for 365 days: it ends, at most 50 meetings.
-10. `outlook_get_event` on one meeting: attendees and notes.
+10. `outlook_get_event` on one meeting: attendees and notes. On the third occurrence of a recurring meeting (Details
+    in the calendar view): that occurrence's date, not the series' first.
 11. With `OUTLOOK_READER_MAX_DAYS=30`: `outlook_get_mail` on a message older than 30 days (its entry_id from an
     earlier list) is refused.
 
@@ -47,7 +48,9 @@ Deleted Items and Drafts: at the end, none of them may have changed.
 17. On the plug-in's page **Outlook's folders**: your folders. **Check the Outlook reader**: Outlook open and signed.
 18. Match one folder to a test job (Read a job > Match an Outlook folder to this job), then **Read this job's Outlook
     folders**: its messages added with attachments; a second read adds nothing new.
-19. Move a new message into that folder in Outlook, read again: only that one is added.
+19. Move a new message into that folder in Outlook, read again: only that one is added. Then move in a message that
+    arrived **last month**, read again: it is added too (what's new is by Message-ID, not by date).
+19a. A folder with an undeliverable report or a meeting request in it reads through, the report left out.
 
 ## At the end
 

@@ -38,6 +38,8 @@ PROPERTIES = {
 METHODS = frozenset({
     "GetNamespace", "GetDefaultFolder", "GetFolderFromID", "GetItemFromID", "GetRootFolder", "Item", "Restrict",
     "Sort", "GetFirst", "GetNext", "GetProperty",
+    # A recurring meeting's pattern, and one occurrence of it by its start: both read, neither saves anything.
+    "GetRecurrencePattern", "GetOccurrence",
 })
 # With contacts on (OUTLOOK_READER_ENABLE_CONTACTS=1): resolving a name in memory (never saved) and the address book.
 CONTACT_METHODS = frozenset({"CreateRecipient", "Resolve", "GetExchangeUser", "GetGlobalAddressList"})
@@ -51,7 +53,7 @@ PROPERTIES_READ = frozenset({
     "FileName", "Size", "Type", "Recipients", "Address", "MeetingResponseStatus", "Start", "End", "Location",
     "Organizer", "AllDayEvent", "RecurrenceState", "IsRecurring", "ReminderMinutesBeforeStart", "PropertyAccessor",
     "Store", "IsDataFileStore", "ExchangeStoreType", "CreationTime", "LastModificationTime", "RequiredAttendees",
-    "OptionalAttendees", "Duration",
+    "OptionalAttendees", "Duration", "PatternStartDate", "PatternEndDate", "RecurrenceType",
 })
 CONTACT_PROPERTIES = frozenset({
     "Resolved", "AddressEntry", "PrimarySmtpAddress", "JobTitle", "CompanyName", "Department", "OfficeLocation",
@@ -143,6 +145,18 @@ class ReadOnly:
     def __reduce__(self):
         raise ReadOnlyError("An Outlook object can't be copied out of the reader.")
 
+    def __reduce_ex__(self, protocol):
+        raise ReadOnlyError("An Outlook object can't be copied out of the reader.")
+
+    def __getstate__(self):
+        raise ReadOnlyError("An Outlook object can't be copied out of the reader.")
+
+    def __copy__(self):
+        raise ReadOnlyError("An Outlook object can't be copied out of the reader.")
+
+    def __deepcopy__(self, memo):
+        raise ReadOnlyError("An Outlook object can't be copied out of the reader.")
+
 
 class _Method:
     """One allowed method, its arguments checked, its result wrapped."""
@@ -160,6 +174,8 @@ class _Method:
             raise ReadOnlyError("That property isn't one the reader reads.")
         if name in ("Restrict", "Sort") and not all(isinstance(a, (str, bool)) for a in args):
             raise ReadOnlyError(f"{name} takes text.")
+        if name in ("GetItemFromID", "GetFolderFromID") and not all(isinstance(a, str) for a in args):
+            raise ReadOnlyError(f"{name} takes ids as text.")
         return plain(self._method(*args))
 
     def __repr__(self) -> str:

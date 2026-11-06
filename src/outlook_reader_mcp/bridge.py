@@ -52,7 +52,8 @@ def _com():
 class Bridge:
     """The STA thread and the attached Outlook (as a ReadOnly proxy)."""
 
-    def __init__(self, check: Callable[[], outlook_process.Status] = outlook_process.check, timeout: float = TIMEOUT):
+    def __init__(self, check: Callable[[], outlook_process.Status] = outlook_process.check,
+                 timeout: float | None = TIMEOUT):
         self.check, self.timeout = check, timeout
         self.app: ReadOnly | None = None
         self.work: queue.Queue = queue.Queue()
@@ -80,8 +81,11 @@ class Bridge:
             except BaseException as error:  # noqa: BLE001 - handed back to the caller
                 if _connection_lost(error):
                     self.app = None
-                    status = self.check()
-                    if not status.ok:
+                    try:
+                        status = self.check()
+                    except Exception:  # noqa: BLE001 - the thread must outlive a failed check, or every call waits
+                        status = None
+                    if status is not None and not status.ok:
                         error = NotAvailable(status.code, status.message)
                 future.set_exception(error)
         if pythoncom is not None:

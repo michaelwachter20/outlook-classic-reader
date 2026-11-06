@@ -71,6 +71,10 @@ class StaticTest(unittest.TestCase):
                 targets = []
                 if isinstance(node, (ast.Assign, ast.AugAssign, ast.AnnAssign, ast.Delete)):
                     targets = node.targets if isinstance(node, (ast.Assign, ast.Delete)) else [node.target]
+                elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension, ast.NamedExpr)):
+                    targets = [node.target]   # "for item.Subject in ...": an assignment too
+                elif isinstance(node, ast.withitem) and node.optional_vars is not None:
+                    targets = [node.optional_vars]
                 for target in targets:
                     for part in ast.walk(target):
                         if not isinstance(part, ast.Attribute):
@@ -88,6 +92,30 @@ class StaticTest(unittest.TestCase):
                     bad.append(f"{path.name}:{node.lineno} {node.func.id}")
         self.assertEqual(bad, [])
         self.assertEqual(len(allowed), 1, "IncludeRecurrences is set exactly once, in list_events")
+
+    def test_no_reaching_round_the_proxy(self):
+        """What could reach the raw object or set something by another road: object.__setattr__ and friends, the
+        proxy's state, a method's __self__, the garbage collector's lists, and getattr with a name made at run time
+        (only the one safe getter, client.prop, takes a name, and it only reads through the proxy)."""
+        dunders = {"__self__", "__getstate__", "__dict__", "__reduce__", "__reduce_ex__", "__closure__", "__globals__",
+                   "__getattribute__", "__setattr__", "__delattr__", "__class__", "__func__", "__wrapped__"}
+        bad = []
+        for path in sources():
+            name = path.relative_to(SOURCE).as_posix()
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            where = enclosing_functions(tree)
+            for node in ast.walk(tree):
+                if name != "readonly.py" and isinstance(node, ast.Attribute) and node.attr in dunders:
+                    bad.append(f"{name}:{node.lineno} {node.attr}")
+                if isinstance(node, (ast.Import, ast.ImportFrom)):
+                    modules = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or ""]
+                    bad += [f"{name}:{node.lineno} import {m}" for m in modules if m.split(".")[0] in
+                            ("gc", "inspect", "ctypes") and name not in ("outlook_process.py", "client/__init__.py")]
+                if isinstance(node, ast.Call) and getattr(node.func, "id", "") in ("getattr", "hasattr", "vars"):
+                    computed = len(node.args) < 2 or not isinstance(node.args[1], ast.Constant)
+                    if computed and name != "readonly.py" and (name, where.get(node)) != ("client/__init__.py", "prop"):
+                        bad.append(f"{name}:{node.lineno} {node.func.id} with a name made at run time")
+        self.assertEqual(bad, [])
 
     def test_no_outlook_in_plain_files(self):
         for name in NO_OUTLOOK:

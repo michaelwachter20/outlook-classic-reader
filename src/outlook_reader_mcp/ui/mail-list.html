@@ -27,7 +27,7 @@
       button.type = "button";
       button.addEventListener("click", () => {
         open.replaceChildren(el("p", "Opening...", "note"));
-        callTool("outlook_get_mail", { entry_id: m.entry_id }).then(mail => {
+        callTool("outlook_get_mail", { entry_id: m.entry_id, store_id: m.store_id || null }).then(mail => {
           open.replaceChildren(el("h2", mail.subject || "(no subject)"),
             el("p", `${mail.from} <${mail.from_address || ""}>, ${when(mail.received)}`, "note"),
             el("p", (mail.attachment_list || []).map(a => a.name).join("; "), "note"),

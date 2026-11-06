@@ -30,18 +30,18 @@ class ExportTest(unittest.TestCase):
     def tearDown(self):
         self.assertEqual(fakecom.CALLED, [], "a write method reached the fake Outlook")
 
-    def run_messages(self, since=None, config=None):
+    def run_messages(self, since=None, config=None, known=None, folder="Inbox/Projects/Elm St"):
         out = io.StringIO()
         with redirect_stdout(out):
-            result = export.messages(self.app, config or self.config, "Inbox/Projects/Elm St", since, None)
+            result = export.messages(self.app, config or self.config, folder, since, None, known)
         return result, lines(out.getvalue())
 
     def test_messages(self):
-        (count, newest), got = self.run_messages()
+        done, got = self.run_messages()
         self.assertEqual([m["subject"] for m in got], ["RE: RFI 12 pipe class", "CO 4 approved"],
                          "oldest first; nothing older than OUTLOOK_READER_MAX_DAYS")
-        self.assertEqual(count, 2)
-        self.assertEqual(newest, got[-1]["received"])
+        self.assertEqual((done["count"], done["older_not_read"]), (2, 1), "the 400-day-old one is counted, not sent")
+        self.assertEqual(done["newest"], got[-1]["received"])
         co4 = got[-1]
         self.assertEqual(co4["message_id"], "<co4@example.com>")
         summary, big, embedded = co4["attachments"]
@@ -57,8 +57,57 @@ class ExportTest(unittest.TestCase):
         self.assertEqual([m["subject"] for m in got], ["RE: RFI 12 pipe class", "CO 4 approved"],
                          "the newest read last time comes again (the analyzer drops it), and what came after")
         later = (datetime.now() + timedelta(minutes=5)).astimezone().isoformat()
-        (count, newest), got = self.run_messages(since=later)
-        self.assertEqual((count, newest, got), (0, None, []))
+        done, got = self.run_messages(since=later)
+        self.assertEqual((done["count"], done["newest"], got), (0, None, []))
+
+    def test_what_the_caller_lacks(self):
+        """By Message-ID, not by date: a message filed today that arrived days ago still comes."""
+        done, got = self.run_messages(known={"<co4@example.com>"})
+        self.assertEqual([m["subject"] for m in got], ["RE: RFI 12 pipe class"])
+        self.assertEqual(done["known"], 1)
+        filed_late = fakecom.Mail("Filed today, sent last month", datetime.now() - timedelta(days=30),
+                                  message_id="<late@example.com>")
+        filed_late.Parent = self.parts["elm"]
+        self.parts["elm"].Items._items.append(filed_late)
+        _, got = self.run_messages(known={"<co4@example.com>", "<rfi12-a@example.com>"})
+        self.assertEqual([m["subject"] for m in got], ["Filed today, sent last month"])
+
+    def test_odd_items_stop_nothing(self):
+        """An undeliverable report is left out, a meeting request comes without the fields it hasn't got, and an item
+        Outlook won't give is reported while the rest still come."""
+        now = datetime.now()
+        elm = self.parts["elm"]
+        odd = [fakecom.Report("Undeliverable: RFI 12", now - timedelta(days=2)),
+               fakecom.MeetingRequest("Site walk", now - timedelta(days=2), "<walk@example.com>"),
+               fakecom.Broken("Broken one", now - timedelta(days=2, hours=1), message_id="<broken@example.com>")]
+        for item in odd:
+            item.Parent = elm
+        elm.Items._items[:0] = odd
+        done, got = self.run_messages()
+        subjects = [m.get("subject") for m in got]
+        self.assertNotIn("Undeliverable: RFI 12", subjects)
+        walk = next(m for m in got if m.get("subject") == "Site walk")
+        self.assertEqual((walk["to"], walk["cc"], walk["body"]), ("", "", "Site walk Friday."))
+        broken = next(m for m in got if "skipped" in m)
+        self.assertEqual((broken["subject"], done["skipped"]), ("Broken one", 1))
+        self.assertIn("CO 4 approved", subjects, "the items after the odd ones still come")
+
+    def test_attachments_too_big_together(self):
+        many = [fakecom.Attachment(f"part {i}.bin", b"", size=40 * 1024 * 1024) for i in range(4)]
+        for att in many:
+            att.PropertyAccessor = fakecom.Accessor({export.PROPERTIES["attach_data"]: b"x"})
+        self.parts["co4"].Attachments._items = many
+        _, got = self.run_messages()
+        errors = [a["error"] for a in got[-1]["attachments"]]
+        self.assertEqual(errors[:2], [None, None])
+        self.assertTrue(all("too big together" in e for e in errors[2:]), errors)
+
+    def test_other_mailbox(self):
+        done, got = self.run_messages(folder="//Shared Projects/Inbox/Projects")
+        self.assertEqual([m["folder"] for m in got], ["//Shared Projects/Inbox/Projects"])
+        narrow = configuration.load({"OUTLOOK_READER_FOLDERS": "Inbox/Projects"})
+        with self.assertRaises(export.ReaderError):
+            self.run_messages(config=narrow, folder="//Shared Projects/Inbox/Projects")
 
     def test_attachment_outlook_wont_give(self):
         self.parts["co4"].Attachments._items[0] = fakecom.Attachment("Big.dwg", b"x", fail=True)
@@ -91,6 +140,15 @@ class ExportTest(unittest.TestCase):
             audit_log = Path(home) / "audit.log"
             log = audit_log.read_text(encoding="utf-8") if audit_log.exists() else ""
         return code, lines(out.getvalue()), log
+
+    def test_main_known_from_stdin(self):
+        with mock.patch("sys.stdin", io.StringIO("<CO4@example.com>\n\n")):
+            code, got, log = self.main("messages", "--folder", "Inbox/Projects/Elm St", "--known-stdin")
+        self.assertEqual(code, 0)
+        self.assertEqual([m.get("subject") for m in got[:-1]], ["RE: RFI 12 pipe class"],
+                         "Message-IDs compared without case")
+        self.assertEqual((got[-1]["known"], got[-1]["count"]), (1, 1))
+        self.assertIn('"known": 1', log)
 
     def test_main(self):
         code, got, log = self.main("messages", "--folder", "Inbox/Projects/Elm St")

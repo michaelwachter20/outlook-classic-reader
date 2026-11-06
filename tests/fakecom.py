@@ -8,6 +8,7 @@ Dates are naive local times, as pywin32's Outlook dates are read (client.local).
 from __future__ import annotations
 
 import itertools
+import re
 from datetime import datetime, timedelta
 
 CALLED: list[str] = []      # write methods called, by name: must stay empty
@@ -59,16 +60,28 @@ class Items(Writes):
         return self._items[i - 1]
 
     def Sort(self, field, descending=False):
+        """As Outlook: an item without the property sorts by when it was made."""
         key = field.strip("[]")
-        self._items.sort(key=lambda x: getattr(x, key), reverse=bool(descending))
+        self._items.sort(key=lambda x: getattr(x, key, getattr(x, "CreationTime", datetime.min)),
+                         reverse=bool(descending))
 
     def Restrict(self, text):
+        """Keeps all items, but for "[ReceivedTime] >= 'date'" (in this computer's short-date format), which it applies
+        as Outlook does when it can read the date. Items without a received time are kept."""
         self.filters.append(text)
         if self.IncludeRecurrences and self._endless:
             out = Items([], self._endless)
             out.IncludeRecurrences = True
         else:
-            out = Items(self._items)
+            items = self._items
+            since = re.match(r"\[ReceivedTime\] >= '([^']+)'", text)
+            if since:
+                try:
+                    floor = datetime.strptime(since.group(1), "%m/%d/%Y %I:%M %p")
+                    items = [i for i in items if getattr(i, "ReceivedTime", floor) >= floor]
+                except ValueError:
+                    pass   # another date format: keep them all
+            out = Items(items)
         out.filters = self.filters
         return out
 
@@ -114,19 +127,71 @@ class Mail(Writes):
         self.Parent = None
 
 
+class Report(Writes):
+    """An undeliverable report (ReportItem): no SenderName, To, Cc, SentOn, ReceivedTime or HTMLBody at all, as in
+    Outlook, where reading them raises."""
+
+    def __init__(self, subject, made):
+        self.Class, self.EntryID, self.Subject, self.CreationTime = 46, new_id(), subject, made
+        self.Body, self.Attachments, self.ConversationID = "Delivery has failed.", Items([]), ""
+        self.PropertyAccessor = Accessor({})
+        self.Parent = None
+
+
+class MeetingRequest(Writes):
+    """A meeting request in a mail folder (MeetingItem): no To, Cc or HTMLBody."""
+
+    def __init__(self, subject, received, message_id=""):
+        self.Class, self.EntryID, self.Subject = 53, new_id(), subject
+        self.SenderName, self.SenderEmailAddress, self.SenderEmailType = "John Smith", "jsmith@example.com", "SMTP"
+        self.ReceivedTime = self.SentOn = self.CreationTime = received
+        self.Body, self.Attachments, self.ConversationID, self.UnRead = "Site walk Friday.", Items([]), "M", True
+        self.PropertyAccessor = Accessor({"http://schemas.microsoft.com/mapi/proptag/0x1035001F": message_id})
+        self.Parent = None
+
+
+class Broken(Mail):
+    """A message whose body Outlook won't give (an error on reading it)."""
+
+    @property
+    def Body(self):
+        raise RuntimeError("The operation failed.")
+
+    @Body.setter
+    def Body(self, value):
+        pass
+
+
+class Pattern(Writes):
+    def __init__(self, meeting, ends):
+        self._meeting, self.PatternStartDate, self.PatternEndDate, self.RecurrenceType = meeting, meeting.Start, ends, 1
+
+    def GetOccurrence(self, start):
+        weeks = (start - self._meeting.Start) / timedelta(weeks=1)
+        if weeks != int(weeks) or weeks < 0:
+            raise RuntimeError("You changed one of the recurrences of this item, and this instance no longer exists.")
+        one = Meeting(self._meeting.Subject, start, recurring=True)
+        one.EntryID, one.Parent = self._meeting.EntryID, self._meeting.Parent
+        return one
+
+
 class Meeting(Writes):
-    def __init__(self, subject, start, hours=1, recurring=False):
+    def __init__(self, subject, start, hours=1, recurring=False, ends=datetime(4501, 1, 1)):
         self.Class, self.EntryID = 26, new_id()
         self.Subject, self.Start, self.End = subject, start, start + timedelta(hours=hours)
         self.AllDayEvent, self.Location, self.Organizer = False, "Site trailer", "John Smith"
         self.IsRecurring, self.MeetingResponseStatus, self.Body = recurring, 0, "Agenda: RFI 12."
         self.RequiredAttendees, self.OptionalAttendees = "Robin Lee", ""
-        self.Parent = None
+        self.Parent, self._ends = None, ends
+
+    def GetRecurrencePattern(self):
+        return Pattern(self, self._ends)
 
 
 class Folder(Writes):
     def __init__(self, name, path, kind=0, items=(), endless=None):
         self.Name, self.FolderPath, self.DefaultItemType, self.EntryID = name, path, kind, new_id()
+        self.StoreID = "5704" + path.split("\\")[2].encode().hex().upper() if path.count("\\") >= 2 else "57"
         self.Folders = Items([])
         self.Items = Items(items, endless)
         self.UnReadItemCount = sum(bool(getattr(i, "UnRead", False)) for i in items)
@@ -181,7 +246,8 @@ class Namespace(Writes):
     def CreateRecipient(self, name):
         return Recipient(name)
 
-    def GetItemFromID(self, entry_id):
+    def GetItemFromID(self, entry_id, store_id=None):
+        """As Outlook: without a store id only the default mailbox is searched."""
         def visit(folder):
             for item in folder.Items._items:
                 if item.EntryID == entry_id:
@@ -193,6 +259,8 @@ class Namespace(Writes):
             return None
 
         for root in self.Folders._items:
+            if (root.StoreID != store_id) if store_id else root is not self.Folders._items[0]:
+                continue
             found = visit(root)
             if found:
                 return found
@@ -230,16 +298,22 @@ def build(now: datetime | None = None):
     elm = projects.sub("Elm St", items=[co4, rfi, old])
     root.sub("Sent Items")
     start = (now - timedelta(days=2)).replace(hour=9, minute=0, second=0)
+    series = Meeting("Weekly site meeting", start, recurring=True)
+    old_series = Meeting("Monthly owner meeting", now - timedelta(days=500), recurring=True)
 
     def weekly():
-        """A weekly meeting with no end date: occurrences for ever."""
+        """A weekly meeting with no end date: occurrences for ever, each with its series' entry_id, as in Outlook."""
         for week in itertools.count():
-            yield Meeting("Weekly site meeting", start + timedelta(weeks=week), recurring=True)
+            one = Meeting("Weekly site meeting", start + timedelta(weeks=week), recurring=True)
+            one.EntryID, one.Parent = series.EntryID, calendar
+            yield one
 
-    calendar = root.sub("Calendar", kind=1, items=[Meeting("Weekly site meeting", start, recurring=True)],
-                        endless=weekly)
-    for occurrence_parent in calendar.Items._items:
-        occurrence_parent.Parent = calendar
-    ns = Namespace([root], inbox, calendar)
+    calendar = root.sub("Calendar", kind=1, items=[series, old_series], endless=weekly)
+    # A shared mailbox: its Inbox/Projects has the same path as the person's own.
+    shared = Folder("Shared Projects", "\\\\Shared Projects")
+    shared_mail = Mail("Shared: submittal 7", now - timedelta(days=2), message_id="<sub7@example.com>")
+    shared.sub("Inbox").sub("Projects", items=[shared_mail])
+    ns = Namespace([root, shared], inbox, calendar)
     return Application(ns), {"root": root, "inbox": inbox, "elm": elm, "co4": co4, "rfi": rfi, "old": old,
-                             "calendar": calendar, "ns": ns}
+                             "calendar": calendar, "series": series, "old_series": old_series, "ns": ns,
+                             "shared": shared, "shared_mail": shared_mail, "projects": projects}

@@ -1,8 +1,11 @@
 """Reading Outlook, through the read-only proxy only. Shared here: finding folders, dates, walking lists.
 
 Folders are named by their path inside their mailbox, with "/" ("Inbox/Projects/1234 Elm St"), as a person reads
-them in Outlook's folder pane. The default mailbox is looked in first, then the others in Outlook's order; a path
-written as Outlook's own FolderPath ("\\\\john@example.com\\Inbox\\Projects") names its mailbox.
+them in Outlook's folder pane: in the default mailbox plainly, in another (shared, delegated, a .pst) with the mailbox
+first, "//robin@example.com/Inbox/Projects" (display_path). The limits read them the same way (config.py).
+
+Properties some kinds of item don't have (an undeliverable report has no sender, a meeting item no Cc) are read with
+prop(), which gives "" instead of failing, so one odd item never stops a list.
 
 Lists are walked with GetFirst/GetNext (or Count/Item for folders), at most `limit` items and a bounded number of
 looks, so no list can make a call run on.
@@ -16,7 +19,7 @@ import sys
 from datetime import datetime, timedelta
 from typing import Iterator
 
-from ..config import Config, folder_key
+from ..config import Config, folder_key, split_mailbox
 from ..readonly import ReadOnly
 
 # Outlook's numbers (OlDefaultFolders, OlItemType, OlObjectClass).
@@ -24,7 +27,7 @@ INBOX, SENT, CALENDAR, CONTACTS = 6, 5, 9, 10
 MAIL_ITEM_TYPE, APPOINTMENT_ITEM_TYPE, CONTACT_ITEM_TYPE = 0, 1, 2
 KINDS = {43: "mail", 46: "report", 53: "meeting request", 54: "meeting cancellation", 55: "meeting response",
          56: "meeting response", 57: "meeting response", 26: "appointment", 40: "contact"}
-ENTRY_ID = re.compile(r"[0-9A-Fa-f]{16,1024}")
+ENTRY_ID = re.compile(r"[0-9A-Fa-f]{16,4096}")
 MAX_DEPTH = 10
 
 
@@ -34,6 +37,21 @@ class ReaderError(ValueError):
 
 def namespace(outlook: ReadOnly) -> ReadOnly:
     return outlook.GetNamespace("MAPI")
+
+
+def prop(item: ReadOnly, name: str, default="", strict: bool = False):
+    """A property of an item, or `default` when this kind of item hasn't got it (pywin32 says so with AttributeError).
+    Outlook failing to give one it has (a COM error) is also `default`, unless `strict`: then it is raised, for what a
+    message can't do without (its body), so the message is skipped and asked for again rather than kept without it."""
+    try:
+        value = getattr(item, name)
+    except AttributeError:
+        return default
+    except Exception:  # noqa: BLE001 - Outlook failing on one property
+        if strict:
+            raise
+        return default
+    return default if value is None else value
 
 
 def children(folder: ReadOnly) -> Iterator[ReadOnly]:
@@ -49,28 +67,40 @@ def relative_path(folder: ReadOnly) -> tuple[str, str]:
     return "/".join(parts[1:]), (parts[0] if parts else "")
 
 
+def default_store(ns: ReadOnly) -> str:
+    """The default mailbox's name ("" when Outlook has none)."""
+    try:
+        return relative_path(ns.GetDefaultFolder(INBOX))[1]
+    except Exception:  # noqa: BLE001 - a profile without a default mailbox
+        return ""
+
+
+def display_path(path: str, store: str, default: str) -> str:
+    """A folder as the reader names it: plainly in the default mailbox, with its mailbox in another.
+
+    >>> display_path("Inbox/Projects", "rlee@example.com", "rlee@example.com"), display_path("Inbox", "Shared", "me")
+    ('Inbox/Projects', '//Shared/Inbox')
+    """
+    return path if store.lower() == default.lower() else f"//{store}/{path}"
+
+
 def roots(ns: ReadOnly) -> list[ReadOnly]:
     """Each mailbox's top folder, the default mailbox's first."""
     found = [ns.Folders.Item(i) for i in range(1, ns.Folders.Count + 1)]
-    try:
-        default_store = relative_path(ns.GetDefaultFolder(INBOX))[1]
-    except Exception:  # noqa: BLE001 - no default mailbox: Outlook's order
-        return found
-    return sorted(found, key=lambda f: relative_path(f)[1] != default_store)
+    default = default_store(ns).lower()
+    return sorted(found, key=lambda f: relative_path(f)[1].lower() != default)
 
 
 def find_folder(ns: ReadOnly, path: str) -> ReadOnly:
-    """The folder at `path`. Raises ReaderError when there is none."""
-    text = str(path or "").strip()
-    store = None
-    if text.startswith("\\\\"):
-        parts = [p for p in text.split("\\") if p]
-        store, text = (parts[0], "/".join(parts[1:])) if parts else (None, "")
+    """The folder at `path`: plainly in the default mailbox, or "//mailbox/path" in another. ReaderError when there
+    is none."""
+    store, text = split_mailbox(path)
     parts = [p for p in folder_key(text).split("/") if p]
     if not parts:
         raise ReaderError("Name a folder, like \"Inbox/Projects/1234 Elm St\".")
+    wanted = (store or default_store(ns)).lower()
     for root in roots(ns):
-        if store is not None and relative_path(root)[1].lower() != store.lower():
+        if relative_path(root)[1].lower() != wanted and (store or wanted):
             continue
         here = root
         for part in parts:
@@ -82,12 +112,14 @@ def find_folder(ns: ReadOnly, path: str) -> ReadOnly:
     raise ReaderError(f"Outlook has no folder {path!r}. outlook_list_folders shows the folders the reader may read.")
 
 
-def allowed_folder(config: Config, folder: ReadOnly) -> str:
-    """The folder's path when the limits allow reading it; ReaderError otherwise."""
-    path, _store = relative_path(folder)
-    if not config.folder_allowed(path):
-        raise ReaderError(f"The folder {path} is outside the folders this reader may read (OUTLOOK_READER_FOLDERS).")
-    return path
+def allowed_folder(config: Config, folder: ReadOnly, ns: ReadOnly) -> str:
+    """The folder's name (display_path) when the limits allow reading it; ReaderError otherwise."""
+    path, store = relative_path(folder)
+    default = default_store(ns)
+    shown = display_path(path, store, default)
+    if not config.folder_allowed(path, store, store.lower() == default.lower()):
+        raise ReaderError(f"The folder {shown} is outside the folders this reader may read (OUTLOOK_READER_FOLDERS).")
+    return shown
 
 
 def mail_folder(ns: ReadOnly, config: Config, path: str | None) -> tuple[ReadOnly, str]:
@@ -95,15 +127,23 @@ def mail_folder(ns: ReadOnly, config: Config, path: str | None) -> tuple[ReadOnl
     folder = find_folder(ns, path) if path else ns.GetDefaultFolder(INBOX)
     if folder.DefaultItemType != MAIL_ITEM_TYPE:
         raise ReaderError(f"{relative_path(folder)[0]} isn't a mail folder.")
-    return folder, allowed_folder(config, folder)
+    return folder, allowed_folder(config, folder, ns)
 
 
-def check_entry_id(entry_id: str) -> str:
-    """An Outlook item id as given by this reader: hexadecimal. ReaderError otherwise."""
+def check_entry_id(entry_id: str, what: str = "item") -> str:
+    """An Outlook item or mailbox id as given by this reader: hexadecimal. ReaderError otherwise."""
     entry_id = str(entry_id or "").strip()
     if not ENTRY_ID.fullmatch(entry_id):
-        raise ReaderError("That isn't an Outlook item id: use the entry_id a list or search gave.")
+        raise ReaderError(f"That isn't an Outlook {what} id: use the one a list or search gave.")
     return entry_id
+
+
+def item_by_id(ns: ReadOnly, entry_id: str, store_id: str | None = None) -> ReadOnly:
+    """An item by its entry_id, in the mailbox `store_id` names (needed for an item outside the default mailbox)."""
+    entry_id = check_entry_id(entry_id)
+    if store_id:
+        return ns.GetItemFromID(entry_id, check_entry_id(store_id, "mailbox"))
+    return ns.GetItemFromID(entry_id)
 
 
 def local(value) -> datetime | None:

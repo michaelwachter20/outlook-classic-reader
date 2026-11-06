@@ -27,22 +27,25 @@ New Outlook (`olk.exe`) has no interface for programs to read, so it isn't suppo
 | `outlook_search_mails` | Messages of a folder whose subject, sender or text has some words |
 | `outlook_get_mail` | One message: headers, attachment names and sizes, the body (marked untrusted) |
 | `outlook_list_events` | Meetings in a window of days, each occurrence of a recurring one on its own |
-| `outlook_get_event` | One meeting with attendees and notes (marked untrusted) |
+| `outlook_get_event` | One meeting with attendees and notes (marked untrusted); with `start`, one occurrence of a recurring meeting |
 | `outlook_resolve_name`, `outlook_search_contacts` | Only with `OUTLOOK_READER_ENABLE_CONTACTS=1` |
 
 The list, message and calendar tools come with views (MCP Apps) that show the result and can only refresh or open an
 item through these same tools. Opening a message leaves it unread in Outlook.
 
-Folders are named by their path in the folder pane: `Inbox/Projects/1234 Elm St`.
+Folders are named by their path in the folder pane: `Inbox/Projects/1234 Elm St` in your own mailbox,
+`//robin@example.com/Inbox/Projects` in another one (`outlook_list_folders` writes them that way).
 
 ## Limits
 
-Set as environment variables in the server's entry. Each can only lower the default; a value that isn't valid stops
-the server from starting, so a typing slip never reads more than you meant.
+Each can only lower the default; a value that isn't valid stops the reader from starting, so a typing slip never reads
+more than you meant. They apply to the program they're given to: set in Claude's entry for the server (`env`, below),
+they limit what Claude reads; set as your Windows user environment variables (*Settings > System > About > Advanced
+system settings > Environment Variables*), they also limit what Project Analyzer reads into jobs.
 
 | Variable | Default | |
 |---|---|---|
-| `OUTLOOK_READER_FOLDERS` | every mail folder and the default calendar | folders it may read, `;` between them, each with its subfolders: `Inbox/Projects; Calendar` |
+| `OUTLOOK_READER_FOLDERS` | every mail folder and the default calendar | folders it may read, `;` between them, each with its subfolders: `Inbox/Projects; Calendar`. Written plainly they mean your own (default) mailbox; a folder in a shared or delegated mailbox or a `.pst` is written with it: `//robin@example.com/Inbox/Projects` |
 | `OUTLOOK_READER_MAX_DAYS` | 365 | how far back (mail) or around today (calendar), 1 to 365 |
 | `OUTLOOK_READER_MAX_BODY_CHARS` | 20000 | most of one body given to the AI, 200 to 20000 |
 | `OUTLOOK_READER_MAX_RESULTS` | 50 | most items one call returns, 1 to 50 |
@@ -95,9 +98,12 @@ Windows Security shows as on (or your IT department's Outlook policy); don't tur
 
 ## For Project Analyzer
 
-`python -m outlook_reader_mcp.export folders` and `... messages --folder F [--since ISO]` stream a folder's messages as
-JSON lines, attachments read in memory (never written to disk); `export.py` describes the protocol. The plug-in's
-pages in Project Analyzer: **Check the Outlook reader** and **Outlook's folders**.
+`python -m outlook_reader_mcp.export folders` and `... messages --folder F --known-stdin` stream a folder's messages as
+JSON lines, attachments read in memory (never written to disk); `export.py` describes the protocol. Project Analyzer
+gives it the Message-IDs the job already has, and it sends the folder's other messages: mail you file into the folder
+late is read however long ago it arrived, and a message that couldn't be read is asked for again next time. Messages
+older than `OUTLOOK_READER_MAX_DAYS` aren't read (they're counted; the drop-folder import takes older mail). The
+plug-in's pages in Project Analyzer: **Check the Outlook reader** and **Outlook's folders**.
 
 ## Tests
 

@@ -26,7 +26,7 @@
       const button = el("button", "Details");
       button.type = "button";
       button.addEventListener("click", () => {
-        callTool("outlook_get_event", { entry_id: e.entry_id }).then(m => {
+        callTool("outlook_get_event", { entry_id: e.entry_id, start: e.recurring ? e.start : null }).then(m => {
           open.replaceChildren(el("h2", m.subject || "(no subject)"),
             el("p", `${when(m.start)} to ${when(m.end)}; ${m.required || ""}`, "note"), el("pre", m.notes));
         }).catch(error => showError(open, error));

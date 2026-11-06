@@ -4,14 +4,17 @@ from __future__ import annotations
 
 from ..config import Config
 from ..readonly import ReadOnly
-from . import CALENDAR, MAIL_ITEM_TYPE, MAX_DEPTH, children, namespace, relative_path, roots
+from . import (CALENDAR, MAIL_ITEM_TYPE, MAX_DEPTH, children, default_store, display_path, namespace, prop,
+               relative_path, roots)
 
 MOST_FOLDERS = 2000
 
 
 def list_folders(outlook: ReadOnly, config: Config) -> dict:
-    """Every mail folder the limits allow, in every mailbox (the default one first), and the default calendar."""
+    """Every mail folder the limits allow, in every mailbox (the default one first, named plainly; others as
+    "//mailbox/path"), and the default calendar."""
     ns = namespace(outlook)
+    default = default_store(ns)
     found: list[dict] = []
 
     def visit(folder: ReadOnly, depth: int) -> None:
@@ -19,9 +22,10 @@ def list_folders(outlook: ReadOnly, config: Config) -> dict:
             return
         for sub in children(folder):
             path, store = relative_path(sub)
-            if sub.DefaultItemType == MAIL_ITEM_TYPE and config.folder_allowed(path):
-                found.append({"path": path, "store": store, "count": int(sub.Items.Count or 0),
-                              "unread": int(sub.UnReadItemCount or 0)})
+            mine = store.lower() == default.lower()
+            if prop(sub, "DefaultItemType", -1) == MAIL_ITEM_TYPE and config.folder_allowed(path, store, mine):
+                found.append({"path": display_path(path, store, default), "store": store,
+                              "count": int(sub.Items.Count or 0), "unread": int(prop(sub, "UnReadItemCount", 0) or 0)})
             visit(sub, depth + 1)
 
     for root in roots(ns):
@@ -30,8 +34,8 @@ def list_folders(outlook: ReadOnly, config: Config) -> dict:
     try:
         folder = ns.GetDefaultFolder(CALENDAR)
         path, store = relative_path(folder)
-        if config.folder_allowed(path):
-            calendar = {"path": path, "store": store}
+        if config.folder_allowed(path, store, store.lower() == default.lower()):
+            calendar = {"path": display_path(path, store, default), "store": store}
     except Exception:  # noqa: BLE001 - a profile without a calendar
         pass
     return {"folders": found, "calendar": calendar}

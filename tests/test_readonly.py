@@ -80,6 +80,12 @@ class ProxyTest(unittest.TestCase):
             self.mail.__reduce__()
         with self.assertRaises(ReadOnlyError):
             self.mail.NotAProperty
+        import copy
+        import pickle
+        for attempt in (lambda: self.mail.__getstate__(), lambda: copy.copy(self.mail),
+                        lambda: copy.deepcopy(self.mail), lambda: pickle.dumps(self.mail)):
+            with self.assertRaises(ReadOnlyError):
+                attempt()
 
     def test_contacts_only_when_on(self):
         with self.assertRaises(ReadOnlyError):

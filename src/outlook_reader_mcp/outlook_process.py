@@ -107,6 +107,8 @@ def session_processes() -> list[Process]:
     _kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
     _kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
                                                      ctypes.POINTER(wintypes.DWORD)]
+    _kernel32.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(_PROCESSENTRY32W)]
+    _kernel32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(_PROCESSENTRY32W)]
     snapshot = _kernel32.CreateToolhelp32Snapshot(0x2, 0)   # TH32CS_SNAPPROCESS
     if not snapshot or snapshot == wintypes.HANDLE(-1).value:
         raise OSError(ctypes.get_last_error(), "can't list the running programs")
@@ -156,12 +158,27 @@ _WTD_UI_NONE, _WTD_REVOKE_NONE, _WTD_CHOICE_FILE = 2, 0, 1
 _WTD_STATEACTION_VERIFY, _WTD_STATEACTION_CLOSE = 1, 2
 _WTD_CACHE_ONLY_URL_RETRIEVAL = 0x1000
 _CERT_NAME_SIMPLE_DISPLAY_TYPE = 4
-_cache: dict[tuple[str, int, int], str | None] = {}
+_CERT_SHA1_HASH_PROP_ID = 3
+# Microsoft's own code-signing roots (SHA-1 thumbprints). A signature naming "Microsoft Corporation" counts only when
+# its chain ends at one of these, not at any root that happens to be trusted on this computer (one a person or a
+# program added could vouch for any name).
+MICROSOFT_ROOTS = {
+    "8F43288AD272F3103B6FB1428485EA3014C0BCFE",   # Microsoft Root Certificate Authority 2011
+    "3B1EFD3A66EA28B16697394703A72CA340A05BD5",   # Microsoft Root Certificate Authority 2010
+    "CDD4EEAE6000AC7F40C3802C171E30148030C072",   # Microsoft Root Certificate Authority
+    "A43489159A520F0D93D032CCAF37E7FE20A8B419",   # Microsoft Root Authority
+}
+_cache: dict[tuple[str, int, int], tuple[str, str] | None] = {}
 
 
-def signer_of(path: str) -> str | None:
-    """The name on a program file's valid Authenticode signature ("Microsoft Corporation"), or None when it isn't
-    validly signed. Offline; cached by the file's size and time."""
+class _CRYPT_PROVIDER_SGNR(ctypes.Structure):
+    _fields_ = [("cbStruct", wintypes.DWORD), ("sftVerifyAsOf", wintypes.FILETIME), ("csCertChain", wintypes.DWORD),
+                ("pasCertChain", ctypes.c_void_p)]
+
+
+def signature(path: str) -> tuple[str, str] | None:
+    """(the signer's name, its chain's root thumbprint) of a program file's valid Authenticode signature, or None when
+    it isn't validly signed. Offline; cached by the file's size and time."""
     try:
         stat = Path(path).stat()
     except OSError:
@@ -172,18 +189,30 @@ def signer_of(path: str) -> str | None:
     return _cache[key]
 
 
-def _verify(path: str) -> str | None:
+def signer_of(path: str) -> str | None:
+    """The signer's name when the file is validly signed through one of Microsoft's own roots ("Microsoft
+    Corporation"); the name with what's wrong when the root isn't Microsoft's; None when it isn't validly signed."""
+    found = signature(path)
+    if not found:
+        return None
+    name, root = found
+    return name if root in MICROSOFT_ROOTS else f"{name} (through a root that isn't Microsoft's, {root[:8]})"
+
+
+def _verify(path: str) -> tuple[str, str] | None:
     _wintrust.WinVerifyTrust.argtypes = [wintypes.HANDLE, ctypes.POINTER(_GUID), ctypes.c_void_p]
     _wintrust.WinVerifyTrust.restype = wintypes.LONG
     _wintrust.WTHelperProvDataFromStateData.argtypes = [wintypes.HANDLE]
     _wintrust.WTHelperProvDataFromStateData.restype = ctypes.c_void_p
     _wintrust.WTHelperGetProvSignerFromChain.argtypes = [ctypes.c_void_p, wintypes.DWORD, wintypes.BOOL,
                                                          wintypes.DWORD]
-    _wintrust.WTHelperGetProvSignerFromChain.restype = ctypes.c_void_p
-    _wintrust.WTHelperGetProvCertFromChain.argtypes = [ctypes.c_void_p, wintypes.DWORD]
+    _wintrust.WTHelperGetProvSignerFromChain.restype = ctypes.POINTER(_CRYPT_PROVIDER_SGNR)
+    _wintrust.WTHelperGetProvCertFromChain.argtypes = [ctypes.POINTER(_CRYPT_PROVIDER_SGNR), wintypes.DWORD]
     _wintrust.WTHelperGetProvCertFromChain.restype = ctypes.POINTER(_CRYPT_PROVIDER_CERT)
     _crypt32.CertGetNameStringW.argtypes = [ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
                                             wintypes.LPWSTR, wintypes.DWORD]
+    _crypt32.CertGetCertificateContextProperty.argtypes = [ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p,
+                                                           ctypes.POINTER(wintypes.DWORD)]
     file_info = _WINTRUST_FILE_INFO(ctypes.sizeof(_WINTRUST_FILE_INFO), path, None, None)
     data = _WINTRUST_DATA()
     data.cbStruct = ctypes.sizeof(_WINTRUST_DATA)
@@ -197,12 +226,20 @@ def _verify(path: str) -> str | None:
             return None
         provider = _wintrust.WTHelperProvDataFromStateData(data.hWVTStateData)
         signer = _wintrust.WTHelperGetProvSignerFromChain(provider, 0, False, 0) if provider else None
-        cert = _wintrust.WTHelperGetProvCertFromChain(signer, 0) if signer else None
-        if not cert or not cert.contents.pCert:
+        if not signer or not signer.contents.csCertChain:
+            return None
+        cert = _wintrust.WTHelperGetProvCertFromChain(signer, 0)
+        root = _wintrust.WTHelperGetProvCertFromChain(signer, signer.contents.csCertChain - 1)
+        if not cert or not cert.contents.pCert or not root or not root.contents.pCert:
             return None
         name = ctypes.create_unicode_buffer(512)
         _crypt32.CertGetNameStringW(cert.contents.pCert, _CERT_NAME_SIMPLE_DISPLAY_TYPE, 0, None, name, 512)
-        return name.value or None
+        size = wintypes.DWORD(20)
+        thumb = (ctypes.c_ubyte * 20)()
+        if not _crypt32.CertGetCertificateContextProperty(root.contents.pCert, _CERT_SHA1_HASH_PROP_ID, thumb,
+                                                          ctypes.byref(size)):
+            return None
+        return (name.value, bytes(thumb[:size.value]).hex().upper()) if name.value else None
     finally:
         data.dwStateAction = _WTD_STATEACTION_CLOSE
         _wintrust.WinVerifyTrust(no_window, ctypes.byref(_VERIFY_V2), ctypes.byref(data))

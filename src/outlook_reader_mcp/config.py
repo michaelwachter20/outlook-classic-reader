@@ -1,7 +1,9 @@
 """The reader's limits, from OUTLOOK_READER_* environment variables. They can only narrow what it reads.
 
     OUTLOOK_READER_FOLDERS          folders it may read, separated by ";" ("Inbox/Projects; Calendar"); each with
-                                    its subfolders. Default: every mail folder and the default calendar.
+                                    its subfolders, in the default mailbox; one in another mailbox is written with it
+                                    ("//robin@example.com/Inbox"). Default: every mail folder of every mailbox and
+                                    the default calendar.
     OUTLOOK_READER_MAX_DAYS         how far back (mail) or around today (calendar) it reads: 1 to 365 (default 365)
     OUTLOOK_READER_MAX_BODY_CHARS   the most of one body handed to the AI: 200 to 20000 (default 20000)
     OUTLOOK_READER_MAX_RESULTS      the most items one call returns: 1 to 50 (default 50)
@@ -41,20 +43,46 @@ class Config:
     exit_with_outlook: bool = False
     audit_log: Path | None = None
 
-    def folder_allowed(self, path: str) -> bool:
-        """True when the folder `path` ("Inbox/Projects/1234 Elm St") is one of `folders` or inside one.
+    def folder_allowed(self, path: str, store: str = "", default_store: bool = True) -> bool:
+        """True when the folder `path` ("Inbox/Projects/1234 Elm St") of the mailbox `store` is one of `folders` or
+        inside one. A folder written plainly ("Inbox/Projects") means the default mailbox only; one in another mailbox
+        (shared, delegated, a .pst) is named with it: "//robin@example.com/Inbox/Projects".
 
         >>> Config(folders=("Inbox/Projects",)).folder_allowed("inbox/projects/1234 Elm St")
         True
         >>> Config(folders=("Inbox/Projects",)).folder_allowed("Inbox/Projects old")
         False
+        >>> Config(folders=("Inbox/Projects",)).folder_allowed("Inbox/Projects", "Shared", default_store=False)
+        False
+        >>> Config(folders=("//Shared/Inbox",)).folder_allowed("Inbox/Projects", "shared", default_store=False)
+        True
         >>> Config().folder_allowed("Sent Items")
         True
         """
         if self.folders is None:
             return True
         key = folder_key(path)
-        return any(key == f or key.startswith(f + "/") for f in map(folder_key, self.folders))
+        for entry in self.folders:
+            mailbox, folder = split_mailbox(entry)
+            if (mailbox.lower() == str(store).lower()) if mailbox else default_store:
+                wanted = folder_key(folder)
+                if key == wanted or key.startswith(wanted + "/"):
+                    return True
+        return False
+
+
+def split_mailbox(entry: str) -> tuple[str, str]:
+    """("the mailbox", "the folder") of a folder written with its mailbox ("//robin@example.com/Inbox" or
+    "\\\\\\\\robin@example.com\\\\Inbox"); ("", the folder) for one written plainly.
+
+    >>> split_mailbox("//robin@example.com/Inbox/Projects"), split_mailbox("Inbox")
+    (('robin@example.com', 'Inbox/Projects'), ('', 'Inbox'))
+    """
+    text = str(entry).strip().replace("\\", "/")
+    if not text.startswith("//"):
+        return "", text
+    mailbox, _, folder = text[2:].partition("/")
+    return mailbox.strip(), folder
 
 
 def folder_key(path: str) -> str:

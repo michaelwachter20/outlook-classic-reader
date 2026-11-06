@@ -2,6 +2,7 @@
 contacts; the limits applied; nothing in Outlook changed."""
 
 import unittest
+from datetime import datetime, timedelta
 
 import fakecom
 from outlook_reader_mcp import config as configuration
@@ -22,12 +23,49 @@ class ClientTest(unittest.TestCase):
     def test_folders(self):
         found = folders.list_folders(self.app, self.config)
         paths = [f["path"] for f in found["folders"]]
-        self.assertEqual(paths, ["Inbox", "Inbox/Projects", "Inbox/Projects/Elm St", "Sent Items"])
+        self.assertEqual(paths, ["Inbox", "Inbox/Projects", "Inbox/Projects/Elm St", "Sent Items",
+                                 "//Shared Projects/Inbox", "//Shared Projects/Inbox/Projects"],
+                         "the default mailbox's folders plainly, another mailbox's with its name")
         self.assertEqual(found["calendar"]["path"], "Calendar")
         narrow = configuration.load({"OUTLOOK_READER_FOLDERS": "Inbox/Projects"})
         found = folders.list_folders(self.app, narrow)
-        self.assertEqual([f["path"] for f in found["folders"]], ["Inbox/Projects", "Inbox/Projects/Elm St"])
+        self.assertEqual([f["path"] for f in found["folders"]], ["Inbox/Projects", "Inbox/Projects/Elm St"],
+                         "a plain folder limit means the default mailbox only, not the shared one's Inbox/Projects")
         self.assertIsNone(found["calendar"], "the calendar wasn't named, so it isn't offered")
+        shared = configuration.load({"OUTLOOK_READER_FOLDERS": "//shared projects/Inbox"})
+        found = folders.list_folders(self.app, shared)
+        self.assertEqual([f["path"] for f in found["folders"]],
+                         ["//Shared Projects/Inbox", "//Shared Projects/Inbox/Projects"])
+
+    def test_other_mailbox_items(self):
+        listed = mail.list_mails(self.app, self.config, "//Shared Projects/Inbox/Projects", days=30)
+        item = listed["messages"][0]
+        self.assertTrue(item["store_id"])
+        with self.assertRaises(Exception, msg="without its mailbox id, Outlook looks only in the default mailbox"):
+            mail.get_mail(self.app, self.config, item["entry_id"])
+        got = mail.get_mail(self.app, self.config, item["entry_id"], item["store_id"])
+        self.assertEqual(got["subject"], "Shared: submittal 7")
+        with self.assertRaises(ReaderError):
+            mail.get_mail(self.app, configuration.load({"OUTLOOK_READER_FOLDERS": "Inbox/Projects"}),
+                          item["entry_id"], item["store_id"])
+
+    def test_odd_items_in_lists(self):
+        from datetime import datetime, timedelta
+
+        elm = self.parts["elm"]
+        for item in (fakecom.Report("Undeliverable: RFI 12", datetime.now() - timedelta(days=2)),
+                     fakecom.MeetingRequest("Site walk", datetime.now() - timedelta(days=2))):
+            item.Parent = elm
+            elm.Items._items.append(item)
+        listed = mail.list_mails(self.app, self.config, "Inbox/Projects/Elm St", days=30)
+        kinds = {m["subject"]: m["kind"] for m in listed["messages"]}
+        self.assertEqual(kinds["Undeliverable: RFI 12"], "report")
+        self.assertEqual(kinds["Site walk"], "meeting request")
+        report = next(m for m in listed["messages"] if m["kind"] == "report")
+        self.assertEqual(report["from"], "", "a report has no sender, and that's no failure")
+        got = mail.get_mail(self.app, self.config, report["entry_id"])
+        self.assertEqual((got["to"], got["cc"]), ("", ""))
+        self.assertIn("Subjects", listed["note"])
 
     def test_list_mails(self):
         listed = mail.list_mails(self.app, self.config, "Inbox/Projects/Elm St", days=30)
@@ -89,9 +127,25 @@ class ClientTest(unittest.TestCase):
         self.assertLessEqual(len(wide["events"]), 50, "never more than MAX_RESULTS")
         with self.assertRaises(ReaderError):
             calendar.list_events(self.app, self.config, start="2099-01-01")
-        master = self.parts["calendar"].Items._items[0]
+        master = self.parts["series"]
         got = calendar.get_event(self.app, self.config, master.EntryID)
         self.assertIn("RFI 12", got["notes"])
+
+    def test_one_occurrence(self):
+        """An occurrence has its series' entry_id: with its start, that occurrence is read, not the series' first."""
+        events = calendar.list_events(self.app, self.config, days=30)["events"]
+        third = events[2]
+        got = calendar.get_event(self.app, self.config, third["entry_id"], third["start"])
+        self.assertEqual(got["start"], third["start"])
+        with self.assertRaises(ReaderError):
+            calendar.get_event(self.app, self.config, third["entry_id"], "2026-01-01T07:13:00")
+        old = self.parts["old_series"]
+        got = calendar.get_event(self.app, self.config, old.EntryID)
+        self.assertEqual(got["subject"], "Monthly owner meeting",
+                         "a series that began over a year ago but still runs isn't refused")
+        old._ends = datetime.now() - timedelta(days=400)
+        with self.assertRaises(ReaderError, msg="a series that ended over the limit ago is"):
+            calendar.get_event(self.app, self.config, old.EntryID)
         with self.assertRaises(ReaderError):
             calendar.get_event(self.app, self.config, self.parts["co4"].EntryID)
         with self.assertRaises(ReaderError):
