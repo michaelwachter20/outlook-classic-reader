@@ -29,6 +29,10 @@ From a review before the first use:
   older than the day limit.
 
 From the first run on a real Outlook Classic (a test data file, made-up mail):
-- Times were 5 hours off in New York: pywin32 312 gives Outlook's dates with their time zone, correctly, and they were
-  taken as local wall time. They are converted now, and one occurrence of a recurring meeting is found by its moment
-  (it was never found before).
+- One occurrence of a recurring meeting was never found: pywin32 turns a time without a zone into UTC before Outlook
+  gets it, and Outlook reads what arrives as local time (9:00 was looked for at 14:00 in New York). Times handed to
+  Outlook are now its local wall time labelled UTC (client.to_outlook), which pywin32 passes through.
+- Reading stays as it was: Outlook's dates are local wall time, which pywin32 labels UTC without converting (checked
+  against Outlook's own StartUTC and UTCToLocalTime). A first fix that converted them on reading put every time 5
+  hours off and was taken back. The tests' made-up Outlook now behaves exactly like pywin32 312 both ways, and a test
+  checks the times shown are Outlook's own.

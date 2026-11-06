@@ -131,6 +131,16 @@ class ClientTest(unittest.TestCase):
         got = calendar.get_event(self.app, self.config, master.EntryID)
         self.assertIn("RFI 12", got["notes"])
 
+    def test_times_are_outlooks_own(self):
+        """Times shown are the clock times Outlook shows (pywin32 labels them UTC unconverted), and one occurrence asked
+        for by the time shown is found: both broke on a real Outlook before."""
+        co4 = self.parts["co4"]
+        listed = mail.list_mails(self.app, self.config, "Inbox/Projects/Elm St", days=30)["messages"]
+        shown = next(m for m in listed if m["subject"] == "CO 4 approved")["received"]
+        self.assertEqual(shown[:19], co4.ReceivedTime.strftime("%Y-%m-%dT%H:%M:%S"))
+        events = calendar.list_events(self.app, self.config, days=30)["events"]
+        self.assertTrue(all(e["start"][11:16] == "09:00" for e in events), [e["start"] for e in events])
+
     def test_one_occurrence(self):
         """An occurrence has its series' entry_id: with its start, that occurrence is read, not the series' first."""
         events = calendar.list_events(self.app, self.config, days=30)["events"]

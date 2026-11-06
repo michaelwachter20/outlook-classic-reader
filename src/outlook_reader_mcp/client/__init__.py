@@ -16,7 +16,7 @@ from __future__ import annotations
 import ctypes
 import re
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Iterator
 
 from ..config import Config, folder_key, split_mailbox
@@ -147,25 +147,37 @@ def item_by_id(ns: ReadOnly, entry_id: str, store_id: str | None = None) -> Read
 
 
 def local(value) -> datetime | None:
-    """An Outlook date as an aware local time. pywin32 (300 and later) gives Outlook's dates with their time zone,
-    correctly: a 9:00 meeting in New York comes as 14:00 UTC (seen on a real Outlook), so it is converted. A date
-    without a time zone (older pywin32, or the tests' made-up Outlook) is taken as local.
+    """An Outlook date as an aware local time. Outlook gives its dates in local time, and pywin32 (300 and later)
+    labels that wall-clock time as UTC without converting it: on a real Outlook in New York, its own
+    PropertyAccessor.UTCToLocalTime(12:00 UTC) comes back as "07:00 UTC". So the label is dropped and the wall time
+    read as local.
 
     >>> from datetime import timezone
-    >>> local(datetime(2026, 11, 3, 14, 0, tzinfo=timezone.utc)).astimezone(timezone.utc).hour
-    14
+    >>> local(datetime(2026, 11, 6, 7, 0, tzinfo=timezone.utc)).strftime("%H:%M")
+    '07:00'
     """
     if value is None or not hasattr(value, "year"):
         return None
     if value.year >= 4500:   # Outlook's "no date" (4501-01-01)
         return None
     try:
-        if value.tzinfo is not None and value.utcoffset() is not None:
-            return datetime(value.year, value.month, value.day, value.hour, value.minute, value.second,
-                            tzinfo=value.tzinfo).astimezone()
         return datetime(value.year, value.month, value.day, value.hour, value.minute, value.second).astimezone()
     except (AttributeError, ValueError, OverflowError, OSError):
         return None
+
+
+def to_outlook(when: datetime) -> datetime:
+    """A time to hand to Outlook (GetOccurrence): its local wall-clock time, labelled UTC. pywin32 passes a UTC time
+    through as it is, but turns one without a time zone (taken as local) or in another zone into UTC first, and
+    Outlook reads what arrives as local time: a 9:00 meeting asked for as a plain 9:00 would be looked for at 14:00 in
+    New York.
+
+    >>> to_outlook(datetime(2026, 11, 24, 9, 0))   # 9:00 here, whatever this computer's zone
+    datetime.datetime(2026, 11, 24, 9, 0, tzinfo=datetime.timezone.utc)
+    >>> to_outlook(local(datetime(2026, 11, 24, 9, 0))) == to_outlook(datetime(2026, 11, 24, 9, 0))
+    True
+    """
+    return when.astimezone().replace(tzinfo=timezone.utc)
 
 
 def iso(value) -> str | None:

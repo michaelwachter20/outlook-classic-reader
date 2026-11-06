@@ -2,17 +2,34 @@
 was called, so a test can prove nothing ever called one. Made-up people and jobs only (Elm Street Drainage, RFI 12,
 John Smith, Robin Lee).
 
-Dates are naive local times, as pywin32's Outlook dates are read (client.local).
+Dates behave as pywin32 312 and a real Outlook do (seen on one): Outlook's local wall-clock time comes labelled UTC,
+unconverted (com_time); a time handed in is converted as pywin32 converts it (from_python): one labelled UTC passes
+as it is, one with another zone is turned into UTC, one without a zone is taken as local and turned into UTC. Outlook
+then reads what arrives as its local time.
 """
 
 from __future__ import annotations
 
 import itertools
 import re
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 CALLED: list[str] = []      # write methods called, by name: must stay empty
 _ids = itertools.count(1)
+
+
+def com_time(value):
+    """A local wall-clock time as pywin32 gives it from Outlook: labelled UTC, unconverted."""
+    if value is None or getattr(value, "tzinfo", None) is not None:
+        return value
+    return value.replace(tzinfo=timezone.utc)
+
+
+def from_python(value):
+    """What Outlook receives (as its local time, labelled as pywin32 labels it) for a datetime handed to it."""
+    if value.tzinfo is None:
+        value = value.astimezone()   # pywin32 takes a time without a zone as local...
+    return value.astimezone(timezone.utc)   # ...and sends it as UTC, which Outlook reads as local wall time
 
 
 def new_id() -> str:
@@ -62,7 +79,7 @@ class Items(Writes):
     def Sort(self, field, descending=False):
         """As Outlook: an item without the property sorts by when it was made."""
         key = field.strip("[]")
-        self._items.sort(key=lambda x: getattr(x, key, getattr(x, "CreationTime", datetime.min)),
+        self._items.sort(key=lambda x: getattr(x, key, getattr(x, "CreationTime", com_time(datetime.min))),
                          reverse=bool(descending))
 
     def Restrict(self, text):
@@ -77,7 +94,7 @@ class Items(Writes):
             since = re.match(r"\[ReceivedTime\] >= '([^']+)'", text)
             if since:
                 try:
-                    floor = datetime.strptime(since.group(1), "%m/%d/%Y %I:%M %p")
+                    floor = com_time(datetime.strptime(since.group(1), "%m/%d/%Y %I:%M %p"))
                     items = [i for i in items if getattr(i, "ReceivedTime", floor) >= floor]
                 except ValueError:
                     pass   # another date format: keep them all
@@ -119,7 +136,7 @@ class Mail(Writes):
         self.Class, self.EntryID = cls, new_id()
         self.Subject, self.SenderName, self.SenderEmailAddress, self.SenderEmailType = subject, sender, address, "SMTP"
         self.To, self.CC, self.BCC = "Robin Lee", "", ""
-        self.ReceivedTime = self.SentOn = self.CreationTime = received
+        self.ReceivedTime = self.SentOn = self.CreationTime = com_time(received)
         self.UnRead, self.FlagStatus, self.Importance, self.Categories = unread, 0, 1, ""
         self.ConversationID, self.Body, self.HTMLBody = "C" + self.EntryID[:8], body, html
         self.Attachments = Items(attachments)
@@ -132,7 +149,7 @@ class Report(Writes):
     Outlook, where reading them raises."""
 
     def __init__(self, subject, made):
-        self.Class, self.EntryID, self.Subject, self.CreationTime = 46, new_id(), subject, made
+        self.Class, self.EntryID, self.Subject, self.CreationTime = 46, new_id(), subject, com_time(made)
         self.Body, self.Attachments, self.ConversationID = "Delivery has failed.", Items([]), ""
         self.PropertyAccessor = Accessor({})
         self.Parent = None
@@ -144,7 +161,7 @@ class MeetingRequest(Writes):
     def __init__(self, subject, received, message_id=""):
         self.Class, self.EntryID, self.Subject = 53, new_id(), subject
         self.SenderName, self.SenderEmailAddress, self.SenderEmailType = "John Smith", "jsmith@example.com", "SMTP"
-        self.ReceivedTime = self.SentOn = self.CreationTime = received
+        self.ReceivedTime = self.SentOn = self.CreationTime = com_time(received)
         self.Body, self.Attachments, self.ConversationID, self.UnRead = "Site walk Friday.", Items([]), "M", True
         self.PropertyAccessor = Accessor({"http://schemas.microsoft.com/mapi/proptag/0x1035001F": message_id})
         self.Parent = None
@@ -167,9 +184,9 @@ class Pattern(Writes):
         self._meeting, self.PatternStartDate, self.PatternEndDate, self.RecurrenceType = meeting, meeting.Start, ends, 1
 
     def GetOccurrence(self, start):
-        """As Outlook through pywin32: a time with its zone is the moment it names (here kept as local wall time)."""
-        if getattr(start, "tzinfo", None) is not None:
-            start = start.astimezone().replace(tzinfo=None)
+        """As Outlook through pywin32: what arrives (from_python) is read as local wall time, and must be exactly an
+        occurrence's start."""
+        start = from_python(start)
         weeks = (start - self._meeting.Start) / timedelta(weeks=1)
         if weeks != int(weeks) or weeks < 0:
             raise RuntimeError("You changed one of the recurrences of this item, and this instance no longer exists.")
@@ -181,11 +198,12 @@ class Pattern(Writes):
 class Meeting(Writes):
     def __init__(self, subject, start, hours=1, recurring=False, ends=datetime(4501, 1, 1)):
         self.Class, self.EntryID = 26, new_id()
+        start = com_time(start)
         self.Subject, self.Start, self.End = subject, start, start + timedelta(hours=hours)
         self.AllDayEvent, self.Location, self.Organizer = False, "Site trailer", "John Smith"
         self.IsRecurring, self.MeetingResponseStatus, self.Body = recurring, 0, "Agenda: RFI 12."
         self.RequiredAttendees, self.OptionalAttendees = "Robin Lee", ""
-        self.Parent, self._ends = None, ends
+        self.Parent, self._ends = None, com_time(ends)
 
     def GetRecurrencePattern(self):
         return Pattern(self, self._ends)
