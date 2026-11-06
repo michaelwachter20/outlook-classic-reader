@@ -28,6 +28,10 @@ From a review before the first use:
 - The export caps attachment bytes per message, has a stall watchdog instead of a 4-hour limit, and counts the mail
   older than the day limit.
 
+For Project Analyzer's subfolders as parts of a job:
+- With `--known-stdin`, each message the caller already has is named with where it is now ({"seen", "folder"}), so
+  a message moved from one subfolder to another moves part in the job.
+
 From the first run on a real Outlook Classic (a test data file, made-up mail):
 - One occurrence of a recurring meeting was never found: pywin32 turns a time without a zone into UTC before Outlook
   gets it, and Outlook reads what arrives as local time (9:00 was looked for at 14:00 in New York). Times handed to

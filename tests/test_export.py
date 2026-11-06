@@ -63,14 +63,17 @@ class ExportTest(unittest.TestCase):
     def test_what_the_caller_lacks(self):
         """By Message-ID, not by date: a message filed today that arrived days ago still comes."""
         done, got = self.run_messages(known={"<co4@example.com>"})
-        self.assertEqual([m["subject"] for m in got], ["RE: RFI 12 pipe class"])
+        self.assertEqual([m.get("subject") for m in got if "seen" not in m], ["RE: RFI 12 pipe class"])
+        self.assertEqual([m for m in got if "seen" in m],
+                         [{"seen": "<co4@example.com>", "folder": "Inbox/Projects/Elm St"}],
+                         "a message already had is only said to be there (where it is now), not sent")
         self.assertEqual(done["known"], 1)
         filed_late = fakecom.Mail("Filed today, sent last month", datetime.now() - timedelta(days=30),
                                   message_id="<late@example.com>")
         filed_late.Parent = self.parts["elm"]
         self.parts["elm"].Items._items.append(filed_late)
         _, got = self.run_messages(known={"<co4@example.com>", "<rfi12-a@example.com>"})
-        self.assertEqual([m["subject"] for m in got], ["Filed today, sent last month"])
+        self.assertEqual([m["subject"] for m in got if "seen" not in m], ["Filed today, sent last month"])
 
     def test_odd_items_stop_nothing(self):
         """An undeliverable report is left out, a meeting request comes without the fields it hasn't got, and an item
@@ -145,7 +148,7 @@ class ExportTest(unittest.TestCase):
         with mock.patch("sys.stdin", io.StringIO("<CO4@example.com>\n\n")):
             code, got, log = self.main("messages", "--folder", "Inbox/Projects/Elm St", "--known-stdin")
         self.assertEqual(code, 0)
-        self.assertEqual([m.get("subject") for m in got[:-1]], ["RE: RFI 12 pipe class"],
+        self.assertEqual([m.get("subject") for m in got[:-1] if "seen" not in m], ["RE: RFI 12 pipe class"],
                          "Message-IDs compared without case")
         self.assertEqual((got[-1]["known"], got[-1]["count"]), (1, 1))
         self.assertIn('"known": 1', log)

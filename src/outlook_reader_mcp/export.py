@@ -13,7 +13,8 @@ per message in the folder, oldest first, received within OUTLOOK_READER_MAX_DAYS
 With `--known-stdin`, the Message-IDs the caller already has are read from stdin first (one per line), and those
 messages aren't sent. That is how Project Analyzer asks for "what I haven't got": by Message-ID, not by date, because
 a message filed into the folder today may have arrived weeks ago, and a message that couldn't be stored last time
-must come again.
+must come again. For each of those it sends {"seen": message_id, "folder"} instead (a few bytes), so a message the
+person moved from one subfolder of a job to another is known to have moved.
 
 An item that can't be read (Outlook refuses one property of it) is one line {"skipped": entry_id, "subject",
 "error"}; the others still come. Undeliverable reports are left out. The last line is {"done": true, "count",
@@ -182,6 +183,8 @@ def messages(outlook: ReadOnly, config: configuration.Config, folder: str, since
             message_id = header(item, "message_id")
             if message_id and message_id.lower() in known:
                 done["known"] += 1
+                # Where a message already had is now: one filed into another subfolder moves part in the job.
+                emit({"seen": message_id.lower(), "folder": path})
                 continue
             line = message(item, path)
         except Exception as error:  # noqa: BLE001 - one item Outlook won't give stops nothing
