@@ -167,6 +167,9 @@ class Pattern(Writes):
         self._meeting, self.PatternStartDate, self.PatternEndDate, self.RecurrenceType = meeting, meeting.Start, ends, 1
 
     def GetOccurrence(self, start):
+        """As Outlook through pywin32: a time with its zone is the moment it names (here kept as local wall time)."""
+        if getattr(start, "tzinfo", None) is not None:
+            start = start.astimezone().replace(tzinfo=None)
         weeks = (start - self._meeting.Start) / timedelta(weeks=1)
         if weeks != int(weeks) or weeks < 0:
             raise RuntimeError("You changed one of the recurrences of this item, and this instance no longer exists.")

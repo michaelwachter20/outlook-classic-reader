@@ -147,17 +147,25 @@ def item_by_id(ns: ReadOnly, entry_id: str, store_id: str | None = None) -> Read
 
 
 def local(value) -> datetime | None:
-    """An Outlook date as an aware local time. pywin32 labels Outlook's local times as UTC; the wall-clock values are
-    what counts, so they are read as local."""
-    if value is None:
+    """An Outlook date as an aware local time. pywin32 (300 and later) gives Outlook's dates with their time zone,
+    correctly: a 9:00 meeting in New York comes as 14:00 UTC (seen on a real Outlook), so it is converted. A date
+    without a time zone (older pywin32, or the tests' made-up Outlook) is taken as local.
+
+    >>> from datetime import timezone
+    >>> local(datetime(2026, 11, 3, 14, 0, tzinfo=timezone.utc)).astimezone(timezone.utc).hour
+    14
+    """
+    if value is None or not hasattr(value, "year"):
+        return None
+    if value.year >= 4500:   # Outlook's "no date" (4501-01-01)
         return None
     try:
-        naive = datetime(value.year, value.month, value.day, value.hour, value.minute, value.second)
-    except (AttributeError, ValueError):
+        if value.tzinfo is not None and value.utcoffset() is not None:
+            return datetime(value.year, value.month, value.day, value.hour, value.minute, value.second,
+                            tzinfo=value.tzinfo).astimezone()
+        return datetime(value.year, value.month, value.day, value.hour, value.minute, value.second).astimezone()
+    except (AttributeError, ValueError, OverflowError, OSError):
         return None
-    if naive.year >= 4500:   # Outlook's "no date"
-        return None
-    return naive.astimezone()
 
 
 def iso(value) -> str | None:

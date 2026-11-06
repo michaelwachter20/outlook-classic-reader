@@ -27,3 +27,8 @@ From a review before the first use:
 - The signature check pins Microsoft's own root certificates.
 - The export caps attachment bytes per message, has a stall watchdog instead of a 4-hour limit, and counts the mail
   older than the day limit.
+
+From the first run on a real Outlook Classic (a test data file, made-up mail):
+- Times were 5 hours off in New York: pywin32 312 gives Outlook's dates with their time zone, correctly, and they were
+  taken as local wall time. They are converted now, and one occurrence of a recurring meeting is found by its moment
+  (it was never found before).

@@ -103,9 +103,11 @@ def get_event(outlook: ReadOnly, config: Config, entry_id: str, start: str | Non
             when = datetime.fromisoformat(str(start).strip())
         except ValueError:
             raise ReaderError("start is the occurrence's start as the list gave it.") from None
-        wall = (when.astimezone() if when.tzinfo else when).replace(tzinfo=None)
+        # With its time zone: pywin32 turns it into the moment Outlook means (a time without one it would take as
+        # UTC, which missed every occurrence on a real Outlook).
+        when = when if when.tzinfo else when.astimezone()
         try:
-            item = item.GetRecurrencePattern().GetOccurrence(wall)
+            item = item.GetRecurrencePattern().GetOccurrence(when)
         except Exception:  # noqa: BLE001 - no occurrence then
             raise ReaderError("That meeting has no occurrence at that time.") from None
     starts = local(prop(item, "Start", None))
