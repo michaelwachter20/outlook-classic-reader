@@ -3,6 +3,10 @@
 Written to the audit log file (config.audit_log, appended, UTF-8) and to stderr, never to stdout (that is the MCP
 channel). Nothing of a mail's content is logged: not bodies, not subjects, not the words searched for (only how long
 they were), so the log can be kept and shown without leaking mail.
+
+Who uses it: entrypoint.py, export.py and pages.py call `setup` once (export and pages `close` at their end);
+server.py records each tool call, export.py and pages.py each reading. This is the one file in the package that may
+write a file (tests/test_static.py allows file writes here only), and it holds no Outlook object.
 """
 
 from __future__ import annotations
@@ -59,7 +63,8 @@ def safe_params(params: dict) -> dict:
 
 
 def record(tool: str, params: dict, returned: int | None = None, error: str | None = None) -> None:
-    """Log one call."""
+    """Log one call as a JSON line: UTC time, `tool`, the parameters through `safe_params`, how many items came back
+    (`returned`) or the `error` (cut to 300 characters)."""
     entry = {"time": datetime.now(timezone.utc).isoformat(timespec="seconds"), "tool": tool,
              "params": safe_params(params)}
     if returned is not None:

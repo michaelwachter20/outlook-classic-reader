@@ -3,6 +3,10 @@
 Resolving makes a recipient in memory (CreateRecipient + Resolve), the way Outlook checks a name typed in To; it is
 never added to a message or saved. Reading addresses may raise Outlook's "A program is trying to access e-mail
 address information" prompt on a computer whose antivirus Windows doesn't recognise; the call then waits on it.
+
+Used by server.py only, whose two contact tools exist only with contacts on. Each function also checks the setting
+itself (`_off`), and opens readonly.contacts_enabled so the contact methods and properties pass the proxy only for
+the length of the call.
 """
 
 from __future__ import annotations
@@ -17,12 +21,14 @@ LOOK_FACTOR = 4
 
 
 def _off(config: Config) -> None:
+    """ReaderError unless OUTLOOK_READER_ENABLE_CONTACTS=1."""
     if not config.enable_contacts:
         raise ReaderError("Contacts are off (OUTLOOK_READER_ENABLE_CONTACTS=1 turns them on).")
 
 
 def resolve_name(outlook: ReadOnly, config: Config, name: str) -> dict:
-    """The person or list a name resolves to, as Outlook's own name check finds it."""
+    """The person or list a name resolves to, as Outlook's own name check finds it: {"name", "resolved", "address"},
+    plus title, company, department and phone for an Exchange user. The name is cleaned like search words."""
     _off(config)
     words = clean_query(name)
     with contacts_enabled(True):

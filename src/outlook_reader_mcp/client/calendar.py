@@ -8,6 +8,11 @@ until a meeting starts after the window ends. Its Count is never read (it would 
 
 An occurrence has its series' entry_id, so get_event takes the occurrence's start too: it then reads that occurrence
 (GetRecurrencePattern().GetOccurrence(start), both reads) rather than the series' first date.
+
+Used by server.py only (outlook_list_events, outlook_get_event); Project Analyzer doesn't read the calendar. Only the
+default calendar, and only when the folder limits allow it (under a job list they don't, unless "Calendar" itself
+were linked to a job).
+tests/test_static.py checks list_events keeps the order above and never reads Count.
 """
 
 from __future__ import annotations
@@ -39,6 +44,8 @@ def _day(start: str | None, config: Config) -> datetime:
 
 
 def summary(item: ReadOnly) -> dict:
+    """One meeting as listed: subject, start and end (local, ISO), all day, place, organizer, whether it recurs, and
+    the person's response (OlResponseStatus number). No notes: get_event adds them, marked untrusted."""
     start, end = local(prop(item, "Start", None)), local(prop(item, "End", None))
     return {"entry_id": str(item.EntryID), "subject": sanitize.field(prop(item, "Subject"), 300),
             "start": start.isoformat() if start else None, "end": end.isoformat() if end else None,
@@ -49,6 +56,7 @@ def summary(item: ReadOnly) -> dict:
 
 
 def calendar_folder(ns: ReadOnly, config: Config) -> ReadOnly:
+    """The default calendar; ReaderError when the folder limits leave it out."""
     folder = ns.GetDefaultFolder(CALENDAR)
     allowed_folder(config, folder, ns)
     return folder

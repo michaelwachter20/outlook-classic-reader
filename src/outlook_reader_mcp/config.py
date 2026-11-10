@@ -19,6 +19,13 @@
 
 A value that isn't valid, or would widen a limit past its default, stops the server from starting (ConfigError), so a
 typing slip never quietly reads more than you meant.
+
+Who uses it: entrypoint.py, export.py and pages.py call `load()` once at start; client/*.py ask the Config
+(`folder_allowed`, max_days, max_results...) on every read. The limits apply to the process they are set for: Claude's
+server entry, or the Windows environment Project Analyzer's export and pages inherit. Project Analyzer writes the job
+list (analyzer/outlook.py write_reader_list) and hands its path in OUTLOOK_READER_FOLDERS_FILE when it adds the server
+to Claude (analyzer/plugins.py mcp_entry, from plugin.json's job_folders_env). Reads only: the job list is the one
+file it opens, and never writes; it holds no Outlook object (tests/test_static.py NO_OUTLOOK).
 """
 
 from __future__ import annotations
@@ -43,6 +50,9 @@ class ConfigError(ValueError):
 
 @dataclass(frozen=True)
 class Config:
+    """The limits one process reads under, made by `load()`. Frozen: nothing changes them while it runs (the job list
+    behind `folders_file` is the one thing read again, by `job_folders`)."""
+
     folders: tuple[str, ...] | None = None      # None: every mail folder and the default calendar
     max_days: int = MAX_DAYS
     max_body_chars: int = MAX_BODY_CHARS
@@ -167,6 +177,8 @@ def default_audit_log() -> Path:
 
 
 def _number(environ: Mapping[str, str], name: str, low: int, high: int) -> int:
+    """A whole-number setting from `low` to `high`; `high` (the default and ceiling) when unset or blank. ConfigError
+    otherwise."""
     raw = environ.get(PREFIX + name)
     if raw is None or raw.strip() == "":
         return high
@@ -180,6 +192,7 @@ def _number(environ: Mapping[str, str], name: str, low: int, high: int) -> int:
 
 
 def _switch(environ: Mapping[str, str], name: str) -> bool:
+    """A 0/1 setting (unset is 0). ConfigError for anything else, so "yes" or "true" never turns a thing on."""
     raw = (environ.get(PREFIX + name) or "0").strip()
     if raw not in ("0", "1"):
         raise ConfigError(f"{PREFIX}{name} must be 0 or 1, not {raw!r}.")

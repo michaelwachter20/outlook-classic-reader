@@ -1,4 +1,9 @@
-"""The folders the reader may read, with how many items and unread messages each holds."""
+"""The folders the reader may read, with how many items and unread messages each holds.
+
+Used by server.py (outlook_list_folders), export.py (`folders`: Project Analyzer's list of Outlook folders to link
+to jobs, and of the subfolders it reads as a job's parts) and pages.py (`folders`). Folders outside the limits
+(config.folder_allowed) are left out, not refused; the walk is bounded by MAX_DEPTH and MOST_FOLDERS.
+"""
 
 from __future__ import annotations
 
@@ -12,12 +17,14 @@ MOST_FOLDERS = 2000
 
 def list_folders(outlook: ReadOnly, config: Config) -> dict:
     """Every mail folder the limits allow, in every mailbox (the default one first, named plainly; others as
-    "//mailbox/path"), and the default calendar."""
+    "//mailbox/path"), and the default calendar: {"folders": [{"path", "store", "count", "unread"}], "calendar":
+    {"path", "store"} or None when the limits leave it out or the profile has none}."""
     ns = namespace(outlook)
     default = default_store(ns)
     found: list[dict] = []
 
     def visit(folder: ReadOnly, depth: int) -> None:
+        # Every subfolder is walked into, allowed or not: an allowed folder can sit inside one that isn't.
         if depth > MAX_DEPTH or len(found) >= MOST_FOLDERS:
             return
         for sub in children(folder):

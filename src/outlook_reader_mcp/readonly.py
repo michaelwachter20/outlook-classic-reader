@@ -13,7 +13,12 @@ has occurrences forever (the year 4500 and on), so list_events walks that list o
 at MAX_RESULTS, and never reads its Count. tests/test_static.py checks the source for exactly that.
 
 `GetProperty` (PropertyAccessor) reads only the MAPI properties in PROPERTIES: the attachment's bytes, the internet
-headers' ids, the sender's SMTP address. Never a write (SetProperty, DeleteProperties).
+headers' ids, the sender's and a recipient's SMTP address. Never a write (SetProperty, DeleteProperties).
+
+Who uses it: bridge.py wraps the attached Outlook.Application in `ReadOnly` (the only raw COM object the package ever
+sees), so client/*.py, export.py and pages.py only ever hold proxies. client/calendar.py opens `allow_recurrences`,
+client/contacts.py opens `contacts_enabled`. It imports nothing of the package. tests/test_readonly.py tries every
+way through; tests/test_static.py keeps `_ro_target` and setattr out of every other file.
 """
 
 from __future__ import annotations
@@ -113,9 +118,13 @@ class ReadOnly:
     __slots__ = ("_ro_target",)
 
     def __init__(self, target: Any):
+        # object.__setattr__: the proxy's own __setattr__ refuses every assignment, its own slot included.
         object.__setattr__(self, "_ro_target", target)
 
     def __getattr__(self, name: str) -> Any:
+        """A listed method as a checked `_Method`, a listed property's value through `plain` (wrapped again when it is
+        an Outlook object); anything else raises ReadOnlyError without touching the COM object. The contact lists
+        count only inside `contacts_enabled(True)`."""
         contacts = _contacts.get()
         if name in METHODS or (contacts and name in CONTACT_METHODS):
             method = getattr(object.__getattribute__(self, "_ro_target"), name)
@@ -125,10 +134,14 @@ class ReadOnly:
         raise ReadOnlyError(f"{name} isn't on the read-only list: the Outlook reader only reads.")
 
     def __setattr__(self, name: str, value: Any) -> None:
+        """Refuses every assignment but `IncludeRecurrences = True` inside `allow_recurrences()` (list_events)."""
         if name == ASSIGNABLE and value is True and _recurrences.get():
             setattr(object.__getattribute__(self, "_ro_target"), name, True)
             return
         raise ReadOnlyError(f"Setting {name} is refused: the Outlook reader changes nothing in Outlook.")
+
+    # The rest close the side doors: calling, iterating (which would ask COM for an enumerator), and copying or
+    # pickling, any of which could hand out the raw object or a copy outside the wall.
 
     def __delattr__(self, name: str) -> None:
         raise ReadOnlyError(f"Deleting {name} is refused: the Outlook reader changes nothing in Outlook.")
@@ -167,6 +180,9 @@ class _Method:
         self._name, self._method = name, method
 
     def __call__(self, *args):
+        """Call the COM method after checking its arguments (positional only): GetNamespace only "MAPI", GetProperty
+        only a PROPERTIES schema name, Restrict/Sort only text or flags, the *FromID lookups only text ids. The result
+        comes back through `plain`. Raises ReadOnlyError before Outlook is asked when an argument doesn't fit."""
         name = self._name
         if name == "GetNamespace" and args != ("MAPI",):
             raise ReadOnlyError("GetNamespace takes only \"MAPI\".")

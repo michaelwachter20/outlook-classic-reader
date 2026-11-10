@@ -11,6 +11,10 @@ not running; open it and try again".
 
 A call that takes longer than `timeout` seconds (Outlook busy, or waiting on its own "a program is trying to access"
 prompt) answers so; the thread finishes that call in the background before taking the next.
+
+Who uses it: entrypoint.py/server.py (each tool call, through asyncio.to_thread), export.py (Bridge(timeout=None):
+its stall watchdog limits it instead) and pages.py. The work functions it runs are client/*.py's, handed the
+ReadOnly Outlook. Tests replace `check` and `attach` with the fake Outlook (tests/fakecom.py), so no test asks COM.
 """
 
 from __future__ import annotations
@@ -54,6 +58,8 @@ class Bridge:
 
     def __init__(self, check: Callable[[], outlook_process.Status] = outlook_process.check,
                  timeout: float | None = TIMEOUT):
+        """Start the STA thread at once (a daemon, so it never keeps the process alive). `check` is the process check
+        run before every call; `timeout` the seconds `call` waits (None: wait as long as it takes)."""
         self.check, self.timeout = check, timeout
         self.app: ReadOnly | None = None
         self.work: queue.Queue = queue.Queue()
@@ -63,6 +69,9 @@ class Bridge:
     # --- on the STA thread -------------------------------------------------------------------------------------
 
     def _loop(self) -> None:
+        """The STA thread: take (function, future) jobs one at a time until `close` puts None. A COM error that means
+        Outlook has gone drops the connection, and the check decides whether the caller hears NotAvailable (Outlook
+        closed) or the error itself. A job its caller gave up on (cancelled) is skipped."""
         pythoncom = None
         try:
             pythoncom, _ = _com()
@@ -132,10 +141,13 @@ class Bridge:
                        "Outlook's window.") from None
 
     def close(self) -> None:
+        """Ask the STA thread to end after the work already queued (it lets go of Outlook and uninitializes COM)."""
         self.work.put(None)
 
     def watch_outlook(self, on_closed: Callable[[], None], every: float = 10.0) -> threading.Thread:
-        """Call `on_closed` once Outlook, seen running, has closed (OUTLOOK_READER_EXIT_WITH_OUTLOOK)."""
+        """Call `on_closed` once Outlook, seen running, has closed (OUTLOOK_READER_EXIT_WITH_OUTLOOK). Polls the process
+        check every `every` seconds on a daemon thread of its own; it never touches COM, so it needs no STA. Returns
+        the thread."""
         def watch():
             seen = False
             while True:

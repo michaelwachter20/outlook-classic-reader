@@ -8,6 +8,12 @@ here, rather than being turned off.
 
 The list, mail and calendar tools come with views (MCP Apps, ui/*.html) that show what came back and can only call
 these same read tools: refresh, and open a message.
+
+How it fits: entrypoint.py builds it (`build`) and runs it over stdio. Each tool hands a client/*.py function to the
+bridge (bridge.py), which runs it on the STA thread with the ReadOnly Outlook; the result goes back as the tool's
+answer and one audit line (audit.py). Project Analyzer adds this server to Claude from plugin.json's `mcp_server`
+(analyzer/plugins.py mcp_entry). Careful: the tool functions' docstrings and INSTRUCTIONS are what the AI client is
+told, and READ_TOOLS / CONTACT_TOOLS are what tests/test_server.py checks the views against.
 """
 
 from __future__ import annotations
@@ -67,11 +73,14 @@ def view(name: str) -> str:
 
 
 def build(config: Config, bridge: Bridge | None = None) -> FastMCP:
-    """The server with its read tools and views."""
+    """The server with its read tools and views. `bridge` defaults to a new Bridge (the tests hand in one attached to
+    the fake Outlook); the two contact tools are registered only when `config.enable_contacts`."""
     bridge = bridge or Bridge()
     server = FastMCP("outlook-classic-reader", instructions=INSTRUCTIONS)
 
     async def run(tool: str, params: dict, work: Callable) -> dict:
+        # Every tool goes through here: `work(outlook)` on the bridge's STA thread (off the event loop), then one audit
+        # line, with the count or the error (which is raised on to the client).
         try:
             result = await asyncio.to_thread(bridge.call, lambda outlook: work(outlook))
         except Exception as error:
@@ -81,6 +90,7 @@ def build(config: Config, bridge: Bridge | None = None) -> FastMCP:
         return result
 
     def tool(name: str, title: str, ui: str | None = None):
+        # FastMCP's tool decorator with the read-only annotations, and the view's ui:// address when it has one.
         options = {"name": name, "title": title, "annotations": READ_ONLY}
         if ui:
             options["meta"] = {"ui": {"resourceUri": VIEWS[ui]}}

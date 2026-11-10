@@ -13,6 +13,12 @@ Why every one: Windows' running-object table, which GetActiveObject asks, doesn'
 "Outlook.Application". Refusing when any OUTLOOK.EXE in the session isn't Microsoft's leaves one case open, a program
 of another name registering itself as Outlook in your own session, which already means your account is compromised
 (SECURITY.md).
+
+Who uses it: bridge.py runs `check` before every attach and after a lost connection (and in watch_outlook); the codes
+and MESSAGES go out unchanged in NotAvailable, export.py's error lines and Project Analyzer's "closed" handling
+(analyzer/outlook.py CLOSED_CODES). It only reads Windows (process list, file signatures through kernel32, wintrust
+and crypt32 by ctypes); it never opens Outlook or COM, and tests/test_static.py checks it imports neither the proxy
+nor the bridge.
 """
 
 from __future__ import annotations
@@ -35,17 +41,24 @@ MESSAGES = {
 
 @dataclass
 class Status:
+    """What `check` found: `code` (ok, not_running, new_outlook, unsigned), the plain `message` for the person, and the
+    OUTLOOK.EXE process ids when ok."""
+
     code: str
     message: str = ""
     pids: list[int] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
+        """True when the reader may attach."""
         return self.code == "ok"
 
 
 @dataclass
 class Process:
+    """One OUTLOOK.EXE or olk.exe in this session: its id, program name, and program file (None when Windows won't
+    say, which `check` treats as unsigned)."""
+
     pid: int
     name: str
     path: str | None
@@ -75,6 +88,8 @@ if sys.platform == "win32":
 
 
 class _PROCESSENTRY32W(ctypes.Structure):
+    """Toolhelp's PROCESSENTRY32W, as Process32FirstW/NextW fill it."""
+
     _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
                 ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wintypes.DWORD),
                 ("cntThreads", wintypes.DWORD), ("th32ParentProcessID", wintypes.DWORD),
@@ -82,11 +97,14 @@ class _PROCESSENTRY32W(ctypes.Structure):
 
 
 def _session_of(pid: int) -> int | None:
+    """The Windows session a process runs in (None when Windows won't say): only this user's session counts."""
     session = wintypes.DWORD()
     return session.value if _kernel32.ProcessIdToSessionId(wintypes.DWORD(pid), ctypes.byref(session)) else None
 
 
 def _image_path(pid: int) -> str | None:
+    """A process's program file, opened with the least right Windows has for asking (query limited information);
+    None when it can't be opened or named."""
     handle = _kernel32.OpenProcess(0x1000, False, pid)   # PROCESS_QUERY_LIMITED_INFORMATION
     if not handle:
         return None
@@ -101,7 +119,8 @@ def _image_path(pid: int) -> str | None:
 
 
 def session_processes() -> list[Process]:
-    """OUTLOOK.EXE and olk.exe processes in this Windows session, with their program files."""
+    """OUTLOOK.EXE and olk.exe processes in this Windows session, with their program files. Raises OSError when
+    Windows won't list the running programs. Windows only: the DLLs are loaded at import on win32 alone."""
     _kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
     _kernel32.OpenProcess.restype = wintypes.HANDLE
     _kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
@@ -128,6 +147,8 @@ def session_processes() -> list[Process]:
     return found
 
 
+# The wintrust structures `_verify` needs, laid out as in the Windows SDK's WinTrust.h (only the leading fields of
+# CRYPT_PROVIDER_CERT and CRYPT_PROVIDER_SGNR that are read here).
 class _GUID(ctypes.Structure):
     _fields_ = [("Data1", wintypes.DWORD), ("Data2", wintypes.WORD), ("Data3", wintypes.WORD),
                 ("Data4", wintypes.BYTE * 8)]
@@ -200,6 +221,9 @@ def signer_of(path: str) -> str | None:
 
 
 def _verify(path: str) -> tuple[str, str] | None:
+    """WinVerifyTrust on one file (generic Authenticode policy, no window, no revocation lookup, cached URLs only),
+    then the leaf certificate's display name and the SHA-1 thumbprint of the chain's last (root) certificate. None for
+    any failure. The state handle is always closed again (the `finally`), or wintrust would keep it."""
     _wintrust.WinVerifyTrust.argtypes = [wintypes.HANDLE, ctypes.POINTER(_GUID), ctypes.c_void_p]
     _wintrust.WinVerifyTrust.restype = wintypes.LONG
     _wintrust.WTHelperProvDataFromStateData.argtypes = [wintypes.HANDLE]

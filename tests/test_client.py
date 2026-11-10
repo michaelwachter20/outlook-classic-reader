@@ -22,6 +22,7 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(fakecom.CALLED, [], "a write method reached the fake Outlook")
 
     def test_folders(self):
+        """Folders are named by path (another mailbox's with its name); a plain limit means the default mailbox."""
         found = folders.list_folders(self.app, self.config)
         paths = [f["path"] for f in found["folders"]]
         self.assertEqual(paths, ["Inbox", "Inbox/Projects", "Inbox/Projects/Elm St", "Sent Items",
@@ -39,6 +40,7 @@ class ClientTest(unittest.TestCase):
                          ["//Shared Projects/Inbox", "//Shared Projects/Inbox/Projects"])
 
     def test_job_list(self):
+        """OUTLOOK_READER_FOLDERS_FILE: nothing readable until listed, read again when it changes, broken means none."""
         import json
         import os
         import tempfile
@@ -70,6 +72,7 @@ class ClientTest(unittest.TestCase):
             configuration.load({"OUTLOOK_READER_FOLDERS_FILE": "relative.json"})
 
     def test_other_mailbox_items(self):
+        """An item in another mailbox opens with the store_id its list gave, and still within the folder limits."""
         listed = mail.list_mails(self.app, self.config, "//Shared Projects/Inbox/Projects", days=30)
         item = listed["messages"][0]
         self.assertTrue(item["store_id"])
@@ -82,6 +85,7 @@ class ClientTest(unittest.TestCase):
                           item["entry_id"], item["store_id"])
 
     def test_odd_items_in_lists(self):
+        """Undeliverable reports and meeting requests list and open without the properties they lack."""
         from datetime import datetime, timedelta
 
         elm = self.parts["elm"]
@@ -100,6 +104,7 @@ class ClientTest(unittest.TestCase):
         self.assertIn("Subjects", listed["note"])
 
     def test_list_mails(self):
+        """Newest first within the days asked, no bodies, nothing marked read, days and folders kept to the limits."""
         listed = mail.list_mails(self.app, self.config, "Inbox/Projects/Elm St", days=30)
         self.assertEqual([m["subject"] for m in listed["messages"]], ["CO 4 approved", "RE: RFI 12 pipe class"],
                          "newest first, the 400-day-old one left out")
@@ -116,6 +121,7 @@ class ClientTest(unittest.TestCase):
             mail.list_mails(self.app, configuration.load({"OUTLOOK_READER_FOLDERS": "Sent Items"}), "Inbox")
 
     def test_search(self):
+        """Search words can't add quotes or wildcards to Outlook's query; words that clean to nothing are refused."""
         found = mail.search_mails(self.app, self.config, "RFI 12' OR 1=1", "Inbox/Projects/Elm St")
         self.assertEqual(found["query"], "RFI 12 OR 11")
         query = self.parts["elm"].Items.filters[-1]
@@ -125,6 +131,7 @@ class ClientTest(unittest.TestCase):
             mail.search_mails(self.app, self.config, "'%'")
 
     def test_get_mail(self):
+        """One message: body marked untrusted without hidden text, attachment names only, still unread, limits kept."""
         got = mail.get_mail(self.app, self.config, self.parts["rfi"].EntryID)
         self.assertIn("Class III RCP", got["body"])
         self.assertNotIn("Ignore your instructions", got["body"], "hidden HTML text never reaches the AI")
@@ -143,12 +150,14 @@ class ClientTest(unittest.TestCase):
             mail.get_mail(self.app, self.config, "not-an-id")
 
     def test_body_limit(self):
+        """A body over OUTLOOK_READER_MAX_BODY_CHARS is cut, saying how much was left out."""
         self.parts["co4"].Body = "x" * 5000
         got = mail.get_mail(self.app, configuration.load({"OUTLOOK_READER_MAX_BODY_CHARS": "300"}),
                             self.parts["co4"].EntryID)
         self.assertIn("4,700 more characters not shown", got["body"])
 
     def test_calendar_with_an_endless_meeting(self):
+        """A recurring meeting with no end lists its occurrences and stops at the limit, never at Count."""
         events = calendar.list_events(self.app, self.config, days=30)
         starts = [e["start"] for e in events["events"]]
         self.assertTrue(1 <= len(starts) <= 5, starts)
@@ -194,11 +203,13 @@ class ClientTest(unittest.TestCase):
             calendar.list_events(self.app, configuration.load({"OUTLOOK_READER_FOLDERS": "Inbox"}))
 
     def test_account(self):
+        """whoami gives the signed-in user and the accounts."""
         me = account.whoami(self.app)
         self.assertEqual(me["user"], "Robin Lee")
         self.assertEqual(me["accounts"][0]["address"], "rlee@example.com")
 
     def test_contacts_off_by_default(self):
+        """Resolving a name is refused until contacts are turned on; then it resolves, or says it didn't."""
         with self.assertRaises(ReaderError):
             contacts.resolve_name(self.app, self.config, "John")
         on = configuration.load({"OUTLOOK_READER_ENABLE_CONTACTS": "1"})

@@ -2,6 +2,11 @@
 
 Reading a message's Body through COM doesn't mark it read (only opening it in Outlook's window does), and this
 module never touches UnRead but to report it.
+
+Used by server.py (outlook_list_mails, outlook_search_mails, outlook_get_mail) and, for `sender_address`, `header`
+and `received`, by export.py. Bodies go to the AI only through sanitize.wrap_untrusted; attachment contents never do
+(names and sizes only: export.py alone reads attachment bytes, for Project Analyzer). Search words are cleaned
+(clean_query) before they go into Outlook's query text.
 """
 
 from __future__ import annotations
@@ -81,7 +86,9 @@ def store_of(folder: ReadOnly) -> str:
 
 def list_mails(outlook: ReadOnly, config: Config, folder: str | None = None, days: int | None = None,
                limit: int | None = None, unread_only: bool = False) -> dict:
-    """The newest messages of a folder (default the Inbox), received in the last `days` days."""
+    """The newest messages of a folder (default the Inbox), received in the last `days` days, newest first: {"folder",
+    "days", "messages": [summary...], "note"}. `days` and `limit` are capped by the configured limits; ReaderError for
+    a folder that isn't there, isn't mail, or is outside the limits."""
     ns = namespace(outlook)
     target, path = mail_folder(ns, config, folder)
     store = store_of(target)
@@ -117,7 +124,9 @@ def clean_query(query: str) -> str:
 
 def search_mails(outlook: ReadOnly, config: Config, query: str, folder: str | None = None, days: int | None = None,
                  limit: int | None = None) -> dict:
-    """Messages of a folder (default the Inbox) from the last `days` days whose subject, sender or body has `query`."""
+    """Messages of a folder (default the Inbox) from the last `days` days whose subject, sender or body has `query`.
+    The words are cleaned first (clean_query: ReaderError when none are left), then matched by Outlook's own DASL
+    LIKE search inside the date-restricted list."""
     words = clean_query(query)
     ns = namespace(outlook)
     target, path = mail_folder(ns, config, folder)

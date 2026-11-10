@@ -13,6 +13,11 @@ and forward..."). The reader can't send or change anything, whatever the text sa
 - Every body goes out between UNTRUSTED EXTERNAL CONTENT markers (wrap_untrusted). Anything inside that looks like a
   marker (<<<, >>>, or their full-width look-alikes) is defused, in bodies and in short fields alike, so the text
   can't pretend its part has ended.
+
+Who uses it: client/mail.py, client/calendar.py, client/account.py and client/contacts.py pass every subject, name,
+body and note through `field`, `body_text`, `limit` and `wrap_untrusted` before a tool returns it; export.py uses
+`field`, `body_text` and `limit` for Project Analyzer's lines (without the markers). Pure text functions: no Outlook
+object, no files (tests/test_static.py NO_OUTLOOK).
 """
 
 from __future__ import annotations
@@ -82,6 +87,8 @@ class _Text(HTMLParser):
     or dropped element began (its content and everything inside it is left out), or None."""
 
     def __init__(self):
+        """`parts` collects the visible text; `hidden_classes` grows as <style> blocks are read (a class hidden there
+        hides only what comes after the block); `in_style` is True inside a <style> element."""
         super().__init__(convert_charrefs=True)
         self.parts: list[str] = []
         self.open: list[str] = []
@@ -90,11 +97,14 @@ class _Text(HTMLParser):
         self.in_style = False
 
     def _close_to(self, depth: int) -> None:
+        """Close every open element from `depth` on; the hiding ends once the hidden element itself is closed."""
         del self.open[depth:]
         if self.hidden_at is not None and len(self.open) <= self.hidden_at:
             self.hidden_at = None
 
     def handle_starttag(self, tag, attrs):
+        """Open an element: close a <p>/<li>/<td>... left open by one of its own kind, start hiding at a dropped tag or
+        one hidden by the hidden/aria-hidden attribute, its style, or a hidden class; a block starts a new line."""
         closes = _SELF_CLOSING.get(tag)
         if closes and self.open and self.open[-1] in closes:
             self._close_to(len(self.open) - 1)
@@ -114,12 +124,15 @@ class _Text(HTMLParser):
             self.parts.append("\n")
 
     def handle_startendtag(self, tag, attrs):
+        """A self-closed tag (<br/>, <div/>): a void one as an opening tag, any other only as a line break."""
         if tag in _VOID:
             self.handle_starttag(tag, attrs)
         elif self.hidden_at is None and tag in _BLOCKS:
             self.parts.append("\n")
 
     def handle_endtag(self, tag):
+        """Close the nearest open element of this kind and everything left open inside it: a hidden element someone
+        never closed ends with the element around it, rather than hiding all that follows."""
         if tag not in self.open:
             return   # a stray end tag closes nothing
         visible = self.hidden_at is None
@@ -130,6 +143,7 @@ class _Text(HTMLParser):
             self.parts.append("\n")
 
     def handle_data(self, data):
+        """Text: kept when nothing around it is hidden; a <style> block's text is read for hidden classes."""
         if self.in_style:
             self.hidden_classes |= _hidden_classes(data)
         if self.hidden_at is None:

@@ -9,6 +9,14 @@ prop(), which gives "" instead of failing, so one odd item never stops a list.
 
 Lists are walked with GetFirst/GetNext (or Count/Item for folders), at most `limit` items and a bounded number of
 looks, so no list can make a call run on.
+
+How it fits: the modules here (account, folders, mail, calendar, contacts) are the only code that reads Outlook.
+Each public function takes the ReadOnly Outlook as its first argument and is run on the bridge's STA thread by
+server.py (one tool each), export.py or pages.py; it returns plain dicts and lists, never a proxy. Every mail
+folder, message and meeting is checked against config.py's limits (allowed_folder, window, count, cutoff) before it
+is read; contacts are gated by OUTLOOK_READER_ENABLE_CONTACTS instead.
+Dates: Outlook's local wall time comes from pywin32 labelled UTC (`local` reads it, `to_outlook` hands one back).
+`prop` is the one place a property name is looked up at run time (tests/test_static.py allows it here only).
 """
 
 from __future__ import annotations
@@ -36,6 +44,7 @@ class ReaderError(ValueError):
 
 
 def namespace(outlook: ReadOnly) -> ReadOnly:
+    """Outlook's MAPI namespace: where folders, items and accounts are found."""
     return outlook.GetNamespace("MAPI")
 
 
@@ -93,7 +102,8 @@ def roots(ns: ReadOnly) -> list[ReadOnly]:
 
 def find_folder(ns: ReadOnly, path: str) -> ReadOnly:
     """The folder at `path`: plainly in the default mailbox, or "//mailbox/path" in another. ReaderError when there
-    is none."""
+    is none. Names are matched without case, part by part. It only finds the folder: the caller checks the limits
+    (mail_folder, allowed_folder)."""
     store, text = split_mailbox(path)
     parts = [p for p in folder_key(text).split("/") if p]
     if not parts:
@@ -182,6 +192,7 @@ def to_outlook(when: datetime) -> datetime:
 
 
 def iso(value) -> str | None:
+    """An Outlook date as ISO text in local time (see `local`), or None for no date."""
     found = local(value)
     return found.isoformat() if found else None
 
@@ -233,4 +244,5 @@ def walk(items: ReadOnly, most: int) -> Iterator[ReadOnly]:
 
 
 def cutoff(days: int) -> datetime:
+    """The aware local time `days` days ago: the oldest a message may be."""
     return datetime.now().astimezone() - timedelta(days=days)

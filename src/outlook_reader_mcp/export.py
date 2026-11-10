@@ -32,6 +32,13 @@ There is no limit on how long a whole reading takes (a first reading of a big fo
 Analyzer reads each attachment), but there is one on Outlook not answering: STALL_SECONDS without Outlook answering
 a single call (time spent waiting for Project Analyzer to take a line doesn't count) ends the reading with an error.
 Every reading is in the audit log.
+
+Who calls it: Project Analyzer, never Claude. plugin.json's `mail_source` names this module; the analyzer runs it
+with the plug-in's own Python as a child process (analyzer/outlook.py: mail_source, _stream, outlook_folders for
+`folders`, sync_folder for `messages ... --known-stdin`) and stores what it reads in the job's database. This
+module writes nothing but stdout and the audit log. It reads Outlook through bridge.py and the client/ helpers
+(folders, dates, prop, header) under the same limits (config.py) as the MCP server. A change to the line format
+is a change to the contract with analyzer/outlook.py: change both together.
 """
 
 from __future__ import annotations
@@ -52,12 +59,12 @@ from .client.folders import list_folders
 from .client.mail import header, received, sender_address
 from .readonly import PROPERTIES, ReadOnly
 
-MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024
-MAX_MESSAGE_BYTES = 100 * 1024 * 1024
-BODY_CHARS = 2_000_000
+MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024    # most of one attachment held in memory
+MAX_MESSAGE_BYTES = 100 * 1024 * 1024      # most of one message's attachments together
+BODY_CHARS = 2_000_000                     # the analyzer's body limit (not OUTLOOK_READER_MAX_BODY_CHARS, the AI's)
 STALL_SECONDS = 600
-MOST_MESSAGES = 1_000_000
-BY_VALUE, EMBEDDED = 1, 5
+MOST_MESSAGES = 1_000_000                  # a bound on one folder's walk when --limit isn't given
+BY_VALUE, EMBEDDED = 1, 5                  # OlAttachmentType: a file, an attached Outlook item
 REPORT = 46   # an undeliverable report: no sender, nothing of the job's in it
 SENT = {k for k, v in KINDS.items() if v == "mail" or v.startswith("meeting")}
 
@@ -71,14 +78,17 @@ class _Progress:
         self.writing = False
 
     def tick(self) -> None:
+        """Outlook just answered (an item or attachment was read)."""
         with self.lock:
             self.at = time.monotonic()
 
     def stalled(self, seconds: float) -> bool:
+        """True when Outlook hasn't answered for `seconds` and no line is being handed over."""
         with self.lock:
             return not self.writing and time.monotonic() - self.at > seconds
 
     def handing_over(self, on: bool) -> None:
+        """A line is being written to stdout (`on`), or has been: a slow reader on the other end isn't a stall."""
         with self.lock:
             self.writing = on
             self.at = time.monotonic()
@@ -88,6 +98,8 @@ progress = _Progress()
 
 
 def emit(data: dict) -> None:
+    """Write one JSON line to stdout and flush it, so Project Analyzer reads it at once. Blocks while the analyzer
+    isn't reading (the pipe is full); that wait is kept out of the stall watch."""
     progress.handing_over(True)
     try:
         sys.stdout.write(json.dumps(data) + "\n")
@@ -220,6 +232,11 @@ def _watch_for_stall(seconds: float) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """`folders` or `messages`: load the limits, open the audit log, read on the bridge's STA thread (no per-call
+    timeout; the stall watch instead), print the lines and the "done" line. Once the arguments are parsed (argparse
+    itself rejects bad ones), every failure is one error line, never a traceback. Exit codes: 0 done; 1 failed or a
+    bad setting; 2 a ReaderError (no such folder, one outside the limits, a bad --since; code "no_folder"); 3 Outlook
+    not running; 4 New Outlook only or an unsigned OUTLOOK.EXE."""
     parser = argparse.ArgumentParser(prog="python -m outlook_reader_mcp.export", description=__doc__.split("\n")[0])
     sub = parser.add_subparsers(dest="verb", required=True)
     sub.add_parser("folders")

@@ -24,6 +24,7 @@ except ImportError:
 
 
 def read_tools() -> set[str]:
+    """The tool names in server.py's READ_TOOLS and CONTACT_TOOLS, read from the source (needs no mcp)."""
     tree = ast.parse((SOURCE / "server.py").read_text(encoding="utf-8"))
     found = set()
     for node in ast.walk(tree):
@@ -34,6 +35,7 @@ def read_tools() -> set[str]:
 
 class ViewTest(unittest.TestCase):
     def test_views_call_only_read_tools(self):
+        """The ui/*.html views name only read tools, put no text in as HTML, make no links, have no action buttons."""
         tools = read_tools()
         self.assertTrue(tools and not any(WRITE_WORDS.search(t) for t in tools), tools)
         for page in (SOURCE / "ui").glob("*.html"):
@@ -52,6 +54,7 @@ class ViewTest(unittest.TestCase):
 @unittest.skipUnless(HAVE_MCP, "needs the mcp package (the reader's own Python)")
 class ServerTest(unittest.TestCase):
     def build(self, environ=None):
+        """The server over a Bridge attached to the fake Outlook."""
         from outlook_reader_mcp.bridge import Bridge
         from outlook_reader_mcp.server import build
 
@@ -62,6 +65,7 @@ class ServerTest(unittest.TestCase):
         return build(configuration.load(environ or {"OUTLOOK_READER_AUDIT_LOG": ""}), bridge)
 
     def test_only_read_tools(self):
+        """Exactly the seven read tools (plus the contact two when on), each annotated read-only and not destructive."""
         server = self.build()
         tools = asyncio.run(server.list_tools())
         names = {t.name for t in tools}
@@ -76,6 +80,7 @@ class ServerTest(unittest.TestCase):
         self.assertIn("outlook_resolve_name", names)
 
     def test_a_call(self):
+        """A tool call through the server reads the fake Outlook and calls no write method."""
         server = self.build()
         fakecom.CALLED.clear()
         result = asyncio.run(server.call_tool("outlook_list_mails", {"folder": "Inbox/Projects/Elm St", "days": 30}))
@@ -84,6 +89,7 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(fakecom.CALLED, [])
 
     def test_views_are_served(self):
+        """The three views are resources, served with the shared part put in."""
         server = self.build()
         resources = asyncio.run(server.list_resources())
         self.assertEqual(len(resources), 3)

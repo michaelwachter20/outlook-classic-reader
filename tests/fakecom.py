@@ -6,6 +6,10 @@ Dates behave as pywin32 312 and a real Outlook do (seen on one): Outlook's local
 unconverted (com_time); a time handed in is converted as pywin32 converts it (from_python): one labelled UTC passes
 as it is, one with another zone is turned into UTC, one without a zone is taken as local and turned into UTC. Outlook
 then reads what arrives as its local time.
+
+Used by every test that reads (test_readonly, test_client, test_export, test_bridge, test_server): each wraps
+`build()`'s Application in ReadOnly (or hands it to a Bridge whose attach is replaced), clears CALLED in setUp, and
+checks it is still empty at the end. No COM, no Outlook: these objects are plain Python.
 """
 
 from __future__ import annotations
@@ -33,6 +37,7 @@ def from_python(value):
 
 
 def new_id() -> str:
+    """A fresh entry id: 32 hex digits, so it passes the reader's id check as Outlook's do."""
     return f"{next(_ids):032X}"
 
 
@@ -40,6 +45,7 @@ class Writes:
     """The write methods of Outlook's objects, recording their use."""
 
     def _record(self, name):
+        """Note that the write method `name` was called (CALLED)."""
         CALLED.append(name)
 
     def Send(self, *a): self._record("Send")
@@ -69,6 +75,7 @@ class Items(Writes):
 
     @property
     def Count(self):
+        """How many items; fails the test when read on a list with recurrences, as it would be endless in Outlook."""
         if self.IncludeRecurrences:
             raise AssertionError("Count read on a list with recurrences: it is endless")
         return len(self._items)
@@ -103,6 +110,7 @@ class Items(Writes):
         return out
 
     def GetFirst(self):
+        """Start a walk: over the endless occurrences when IncludeRecurrences is on, else over the items."""
         self._cursor = self._endless() if (self.IncludeRecurrences and self._endless) else iter(self._items)
         return next(self._cursor, None)
 
@@ -111,6 +119,8 @@ class Items(Writes):
 
 
 class Accessor(Writes):
+    """A PropertyAccessor: GetProperty by schema name from `props`; with `fail`, every read fails (too big)."""
+
     def __init__(self, props=None, fail=False):
         self._props, self._fail = dict(props or {}), fail
 
@@ -123,6 +133,9 @@ class Accessor(Writes):
 
 
 class Attachment(Writes):
+    """An attachment: its bytes come back from PR_ATTACH_DATA_BIN as a memoryview, as pywin32 gives them. `kind` is
+    OlAttachmentType (1 a file, 5 an attached item); `size` may claim more than `data` holds."""
+
     def __init__(self, name, data=b"", kind=1, size=None, fail=False):
         self.FileName, self.Type = name, kind
         self.Size = len(data) if size is None else size
@@ -131,6 +144,8 @@ class Attachment(Writes):
 
 
 class Mail(Writes):
+    """A message (MailItem, class 43) with the properties the reader reads; `message_id` is its internet header."""
+
     def __init__(self, subject, received, sender="John Smith", address="jsmith@example.com", body="", html="",
                  attachments=(), unread=True, message_id="", cls=43):
         self.Class, self.EntryID = cls, new_id()
@@ -180,6 +195,8 @@ class Broken(Mail):
 
 
 class Pattern(Writes):
+    """A weekly RecurrencePattern of `meeting`, ending `ends` (Outlook's "no end" is 4501-01-01)."""
+
     def __init__(self, meeting, ends):
         self._meeting, self.PatternStartDate, self.PatternEndDate, self.RecurrenceType = meeting, meeting.Start, ends, 1
 
@@ -196,6 +213,8 @@ class Pattern(Writes):
 
 
 class Meeting(Writes):
+    """A calendar item (AppointmentItem, class 26); a recurring one gives its Pattern."""
+
     def __init__(self, subject, start, hours=1, recurring=False, ends=datetime(4501, 1, 1)):
         self.Class, self.EntryID = 26, new_id()
         start = com_time(start)
@@ -210,6 +229,9 @@ class Meeting(Writes):
 
 
 class Folder(Writes):
+    """A folder: FolderPath as Outlook writes it ("\\\\mailbox\\Inbox\\Projects"), DefaultItemType `kind` (0 mail, 1
+    calendar), its items (each given this folder as Parent), and a StoreID made from its mailbox's name."""
+
     def __init__(self, name, path, kind=0, items=(), endless=None):
         self.Name, self.FolderPath, self.DefaultItemType, self.EntryID = name, path, kind, new_id()
         self.StoreID = "5704" + path.split("\\")[2].encode().hex().upper() if path.count("\\") >= 2 else "57"
@@ -221,6 +243,7 @@ class Folder(Writes):
             item.Parent = self
 
     def sub(self, name, kind=0, items=(), endless=None):
+        """Add and return a subfolder."""
         child = Folder(name, f"{self.FolderPath}\\{name}", kind, items, endless)
         child.Parent = self
         self.Folders._items.append(child)
@@ -228,6 +251,8 @@ class Folder(Writes):
 
 
 class Account(Writes):
+    """An account (also stands in for CurrentUser)."""
+
     def __init__(self, name, address):
         self.DisplayName, self.SmtpAddress, self.AccountType, self.UserName = name, address, 0, name
 
@@ -246,6 +271,8 @@ class Recipient(Writes):
 
 
 class AddressEntry(Writes):
+    """A resolved name's address entry; never an Exchange user here."""
+
     def __init__(self, name, address):
         self.Name, self.Address = name, address
 
@@ -254,6 +281,9 @@ class AddressEntry(Writes):
 
 
 class Namespace(Writes):
+    """The MAPI namespace: the mailboxes' top folders (the first is the default mailbox), the default folders by
+    OlDefaultFolders number (6 Inbox, 9 Calendar, 10 Contacts), the user and accounts."""
+
     def __init__(self, roots, inbox, calendar, contacts=None):
         self.Folders = Items(roots)
         self._defaults = {6: inbox, 9: calendar, 10: contacts}
@@ -289,6 +319,8 @@ class Namespace(Writes):
 
 
 class Application(Writes):
+    """Outlook.Application: GetNamespace("MAPI") only; CreateItem is a recorded write."""
+
     def __init__(self, namespace):
         self.Name, self._ns = "Outlook", namespace
 

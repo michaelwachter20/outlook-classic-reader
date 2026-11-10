@@ -17,6 +17,7 @@ from outlook_reader_mcp.readonly import ReadOnly
 
 
 def lines(text):
+    """The JSON lines the export printed, parsed."""
     return [json.loads(line) for line in text.splitlines() if line.strip()]
 
 
@@ -31,12 +32,14 @@ class ExportTest(unittest.TestCase):
         self.assertEqual(fakecom.CALLED, [], "a write method reached the fake Outlook")
 
     def run_messages(self, since=None, config=None, known=None, folder="Inbox/Projects/Elm St"):
+        """export.messages on the fake Outlook: (the "done" counts, the lines it printed)."""
         out = io.StringIO()
         with redirect_stdout(out):
             result = export.messages(self.app, config or self.config, folder, since, None, known)
         return result, lines(out.getvalue())
 
     def test_messages(self):
+        """Oldest first, older-than-limit counted not sent, attachments in base64 or named with why, hidden text out."""
         done, got = self.run_messages()
         self.assertEqual([m["subject"] for m in got], ["RE: RFI 12 pipe class", "CO 4 approved"],
                          "oldest first; nothing older than OUTLOOK_READER_MAX_DAYS")
@@ -53,6 +56,7 @@ class ExportTest(unittest.TestCase):
         self.assertNotIn("Ignore your instructions", got[0]["body"])
 
     def test_only_whats_new(self):
+        """--since sends from that time on (the last one again); a time after everything sends nothing."""
         _, got = self.run_messages(since=self.run_messages()[1][0]["received"])
         self.assertEqual([m["subject"] for m in got], ["RE: RFI 12 pipe class", "CO 4 approved"],
                          "the newest read last time comes again (the analyzer drops it), and what came after")
@@ -96,6 +100,7 @@ class ExportTest(unittest.TestCase):
         self.assertIn("CO 4 approved", subjects, "the items after the odd ones still come")
 
     def test_attachments_too_big_together(self):
+        """Once a message's attachments pass MAX_MESSAGE_BYTES, the rest are named, not read."""
         many = [fakecom.Attachment(f"part {i}.bin", b"", size=40 * 1024 * 1024) for i in range(4)]
         for att in many:
             att.PropertyAccessor = fakecom.Accessor({export.PROPERTIES["attach_data"]: b"x"})
@@ -106,6 +111,7 @@ class ExportTest(unittest.TestCase):
         self.assertTrue(all("too big together" in e for e in errors[2:]), errors)
 
     def test_other_mailbox(self):
+        """A folder in another mailbox is read by its //mailbox path, and only within the folder limits."""
         done, got = self.run_messages(folder="//Shared Projects/Inbox/Projects")
         self.assertEqual([m["folder"] for m in got], ["//Shared Projects/Inbox/Projects"])
         narrow = configuration.load({"OUTLOOK_READER_FOLDERS": "Inbox/Projects"})
@@ -113,16 +119,20 @@ class ExportTest(unittest.TestCase):
             self.run_messages(config=narrow, folder="//Shared Projects/Inbox/Projects")
 
     def test_attachment_outlook_wont_give(self):
+        """An attachment Outlook fails to give is named with the error; the message still comes."""
         self.parts["co4"].Attachments._items[0] = fakecom.Attachment("Big.dwg", b"x", fail=True)
         _, got = self.run_messages()
         self.assertIn("Outlook couldn't give it", got[-1]["attachments"][0]["error"])
 
     def test_folder_outside_the_limits(self):
+        """A folder outside OUTLOOK_READER_FOLDERS is refused."""
         narrow = configuration.load({"OUTLOOK_READER_FOLDERS": "Sent Items"})
         with self.assertRaises(export.ReaderError):
             self.run_messages(config=narrow)
 
     def main(self, *argv, status=None, environ=None):
+        """export.main with the fake Outlook (running or not as `status` says) and an audit log in a temporary
+        folder: (exit code, the lines printed, the audit log's text)."""
         out = io.StringIO()
         status = status or outlook_process.Status("ok")
         with tempfile.TemporaryDirectory() as home:
@@ -145,6 +155,7 @@ class ExportTest(unittest.TestCase):
         return code, lines(out.getvalue()), log
 
     def test_main_known_from_stdin(self):
+        """--known-stdin reads the Message-IDs from stdin and compares them without case."""
         with mock.patch("sys.stdin", io.StringIO("<CO4@example.com>\n\n")):
             code, got, log = self.main("messages", "--folder", "Inbox/Projects/Elm St", "--known-stdin")
         self.assertEqual(code, 0)
@@ -154,6 +165,7 @@ class ExportTest(unittest.TestCase):
         self.assertIn('"known": 1', log)
 
     def test_main(self):
+        """Both verbs end with a "done" line and exit 0; the audit log names the call but holds no mail content."""
         code, got, log = self.main("messages", "--folder", "Inbox/Projects/Elm St")
         self.assertEqual(code, 0)
         self.assertEqual(got[-1]["done"], True)
@@ -165,6 +177,7 @@ class ExportTest(unittest.TestCase):
         self.assertIn({"path": "Inbox/Projects/Elm St", "store": "rlee@example.com", "count": 3}, got)
 
     def test_main_outlook_closed(self):
+        """Outlook closed is one error line with code not_running and exit 3; New Outlook only exits 4."""
         closed = outlook_process.Status("not_running", outlook_process.MESSAGES["not_running"])
         code, got, log = self.main("messages", "--folder", "Inbox", status=closed)
         self.assertEqual(code, 3)
@@ -175,6 +188,7 @@ class ExportTest(unittest.TestCase):
         self.assertEqual((code, got[0]["code"]), (4, "new_outlook"))
 
     def test_main_bad_setting(self):
+        """An invalid OUTLOOK_READER_* setting is an error line (code failed) and exit 1, before Outlook is asked."""
         code, got, _ = self.main("folders", environ={"OUTLOOK_READER_MAX_DAYS": "9999"})
         self.assertEqual((code, got[0]["code"]), (1, "failed"))
 

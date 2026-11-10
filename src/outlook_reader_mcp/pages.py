@@ -2,6 +2,12 @@
 
     python -m outlook_reader_mcp.pages check      is Outlook Classic open, Microsoft's, who's signed in, the limits
     python -m outlook_reader_mcp.pages folders    the folders that can be matched to jobs, with how many messages
+
+Who calls it: Project Analyzer. plugin.json lists the two pages ("Check the Outlook reader", "Outlook's folders",
+group "Outlook"); analyzer/plugins.py turns each into a page of its window, control.py and its connector, run as
+`<the plug-in's .venv python> -m outlook_reader_mcp.pages <command>` in a process of its own, and shows what it
+prints. Reads only, through bridge.py and client/account.py / client/folders.py under the limits of config.py; each
+run is in the audit log. Plain text for a person, not JSON (export.py is the machine-readable side).
 """
 
 from __future__ import annotations
@@ -14,6 +20,8 @@ from .client import account, folders
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run the page named by argv[0] ("check" or "folders") and print its answer. Exit codes: 0 done, 1 a bad setting
+    or Outlook busy, 2 no such page, 3 Outlook can't be read (closed, New Outlook only, or not Microsoft's)."""
     argv = sys.argv[1:] if argv is None else argv
     verb = argv[0] if argv else ""
     if verb not in ("check", "folders"):

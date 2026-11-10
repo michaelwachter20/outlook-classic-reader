@@ -1,4 +1,8 @@
-"""Who is signed in to Outlook, and which accounts it has."""
+"""Who is signed in to Outlook, and which accounts it has.
+
+Used by server.py (outlook_whoami, which adds the limits) and pages.py (`check`, Project Analyzer's "Check the Outlook
+reader" page). Reads only names and addresses, each through sanitize.field.
+"""
 
 from __future__ import annotations
 
@@ -10,6 +14,7 @@ ACCOUNT_TYPES = {0: "Exchange", 1: "IMAP", 2: "POP3", 3: "HTTP", 4: "EAS", 5: "o
 
 
 def whoami(outlook: ReadOnly) -> dict:
+    """{"user": the signed-in name, "accounts": [{"name", "address", "type"}]}. Needs no limits: it reads no mail."""
     ns = namespace(outlook)
     accounts = []
     listed = ns.Accounts

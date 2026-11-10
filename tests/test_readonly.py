@@ -19,6 +19,7 @@ class ProxyTest(unittest.TestCase):
         self.assertEqual(fakecom.CALLED, [], "a write method reached the fake Outlook")
 
     def test_writes_refused(self):
+        """Write methods (Send, Delete, SaveAsFile, CreateItem, SetProperty...) can't even be looked up."""
         for name in ("Send", "Delete", "Move", "Copy", "Save", "SaveAs", "Display", "Reply", "Forward"):
             with self.assertRaises(ReadOnlyError, msg=name):
                 getattr(self.mail, name)
@@ -31,6 +32,7 @@ class ProxyTest(unittest.TestCase):
             self.mail.PropertyAccessor.SetProperty
 
     def test_assignments_refused(self):
+        """Setting or deleting a property is refused and the item stays as it was (still unread)."""
         with self.assertRaises(ReadOnlyError):
             self.mail.UnRead = False
         with self.assertRaises(ReadOnlyError):
@@ -41,6 +43,7 @@ class ProxyTest(unittest.TestCase):
         self.assertEqual(self.parts["co4"].Subject, "CO 4 approved")
 
     def test_include_recurrences_only_inside_its_context(self):
+        """The one assignment passes only as IncludeRecurrences = True, and only inside allow_recurrences()."""
         items = self.ns.GetDefaultFolder(9).Items
         with self.assertRaises(ReadOnlyError):
             items.IncludeRecurrences = True
@@ -55,6 +58,7 @@ class ProxyTest(unittest.TestCase):
             items.IncludeRecurrences = True
 
     def test_arguments_checked(self):
+        """GetNamespace takes only "MAPI", GetProperty only the listed MAPI properties."""
         with self.assertRaises(ReadOnlyError):
             self.app.GetNamespace("Other")
         with self.assertRaises(ReadOnlyError):
@@ -62,6 +66,7 @@ class ProxyTest(unittest.TestCase):
         self.assertEqual(self.mail.PropertyAccessor.GetProperty(PROPERTIES["message_id"]), "<co4@example.com>")
 
     def test_results_stay_wrapped(self):
+        """Objects that come back are proxies too; plain values and bytes come back as they are."""
         self.assertIsInstance(self.mail.Attachments, ReadOnly)
         self.assertIsInstance(self.mail.Parent, ReadOnly)
         self.assertIsInstance(self.mail.Attachments.Item(1), ReadOnly)
@@ -72,6 +77,7 @@ class ProxyTest(unittest.TestCase):
         self.assertIsInstance(plain([object()])[0], ReadOnly)
 
     def test_no_way_round(self):
+        """No side door: iterating, calling, unlisted names, copying and pickling a proxy are all refused."""
         with self.assertRaises(ReadOnlyError):
             iter(self.mail.Attachments)
         with self.assertRaises(ReadOnlyError):
@@ -88,6 +94,7 @@ class ProxyTest(unittest.TestCase):
                 attempt()
 
     def test_contacts_only_when_on(self):
+        """Contact methods pass the proxy only inside contacts_enabled(True)."""
         with self.assertRaises(ReadOnlyError):
             self.ns.CreateRecipient
         with contacts_enabled(False):

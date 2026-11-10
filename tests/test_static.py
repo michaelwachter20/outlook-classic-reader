@@ -5,8 +5,13 @@ A belt to the proxy's braces: even code the tests never run is checked. Fails on
 - any attribute assignment to something other than `self`, but `items.IncludeRecurrences = True` exactly once, in
   client/calendar.py's list_events;
 - setattr, or reaching inside the proxy (_ro_target, _method), outside readonly.py;
+- dunders that reach round the proxy (__self__, __dict__, __getattribute__...), gc/inspect/ctypes imports outside the
+  two files that need ctypes, and getattr/hasattr/vars with a name made at run time outside client.prop;
 - imports of networking or process modules (socket, http, urllib, requests, subprocess...);
 - opening files for writing, or Path.write_*, anywhere but audit.py.
+
+It reads src/outlook_reader_mcp only (not the tests, whose fake Outlook has write methods on purpose). A new file or
+a new read the package needs may mean widening a list here: do that only with the same care as readonly.py's lists.
 """
 
 import ast
@@ -30,6 +35,7 @@ NO_OUTLOOK = {"outlook_process.py", "audit.py", "config.py", "sanitize.py"}
 
 
 def sources():
+    """Every .py file of the package."""
     return sorted(SOURCE.rglob("*.py"))
 
 
@@ -49,9 +55,11 @@ def enclosing_functions(tree):
 
 class StaticTest(unittest.TestCase):
     def test_there_is_source(self):
+        """The checks below read real files (a wrong SOURCE path would pass them all)."""
         self.assertGreater(len(sources()), 10)
 
     def test_no_write_methods(self):
+        """No Outlook write method is named anywhere, as an attribute, a name or a string."""
         bad = []
         for path in sources():
             for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
@@ -63,6 +71,8 @@ class StaticTest(unittest.TestCase):
         self.assertEqual(bad, [])
 
     def test_assignments(self):
+        """No attribute assignment but to self/cls, and IncludeRecurrences once in list_events; no setattr outside
+        readonly.py."""
         allowed, bad = [], []
         for path in sources():
             tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -118,6 +128,7 @@ class StaticTest(unittest.TestCase):
         self.assertEqual(bad, [])
 
     def test_no_outlook_in_plain_files(self):
+        """The files exempt from the assignment check import neither the proxy, the bridge, the client nor COM."""
         for name in NO_OUTLOOK:
             tree = ast.parse((SOURCE / name).read_text(encoding="utf-8"))
             imported = {a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) for a in n.names}
@@ -126,6 +137,7 @@ class StaticTest(unittest.TestCase):
             self.assertFalse({m for m in modules if m and m.split(".")[0] in ("win32com", "pythoncom")}, name)
 
     def test_include_recurrences_is_fenced(self):
+        """list_events sorts, sets IncludeRecurrences inside allow_recurrences, then restricts; it never reads Count."""
         tree = ast.parse((SOURCE / "client" / "calendar.py").read_text(encoding="utf-8"))
         function = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "list_events")
         text = ast.unparse(function)
@@ -136,6 +148,7 @@ class StaticTest(unittest.TestCase):
         self.assertIn("walk(occurrences, limit", text)
 
     def test_proxy_insides_stay_inside(self):
+        """No file but readonly.py names the proxy's own slots (_ro_target, _method)."""
         bad = []
         for path in sources():
             if path.name == "readonly.py":
@@ -148,6 +161,7 @@ class StaticTest(unittest.TestCase):
         self.assertEqual(bad, [])
 
     def test_no_network_or_processes(self):
+        """No networking, process or registry module is imported, and nothing starts a program."""
         bad = []
         for path in sources():
             for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
@@ -163,6 +177,7 @@ class StaticTest(unittest.TestCase):
         self.assertEqual(bad, [])
 
     def test_files_written_only_by_the_audit_log(self):
+        """No file is opened for writing, written, moved or deleted anywhere but audit.py."""
         bad = []
         for path in sources():
             if path.name == "audit.py":
