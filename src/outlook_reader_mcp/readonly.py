@@ -13,7 +13,7 @@ has occurrences forever (the year 4500 and on), so list_events walks that list o
 at MAX_RESULTS, and never reads its Count. tests/test_static.py checks the source for exactly that.
 
 `GetProperty` (PropertyAccessor) reads only the MAPI properties in PROPERTIES: the attachment's bytes, the internet
-headers' ids, the sender's and a recipient's SMTP address. Never a write (SetProperty, DeleteProperties).
+headers' ids and an Exchange sender's SMTP address. Never a write (SetProperty, DeleteProperties).
 
 Who uses it: bridge.py wraps the attached Outlook.Application in `ReadOnly` (the only raw COM object the package ever
 sees), so client/*.py, export.py and pages.py only ever hold proxies. client/calendar.py opens `allow_recurrences`,
@@ -29,14 +29,14 @@ import datetime as _dt
 from typing import Any, Iterator
 
 MAPI = "http://schemas.microsoft.com/mapi/proptag/"
-# MAPI properties GetProperty may read (by their schema names): what the job import and get_mail need.
+# MAPI properties GetProperty may read (by their schema names): what the job import and get_mail need
+# (an entry here that no code reads is removed: the wall only lists what is used).
 PROPERTIES = {
     "attach_data": MAPI + "0x37010102",         # PR_ATTACH_DATA_BIN: an attachment's bytes, read in memory
     "message_id": MAPI + "0x1035001F",          # PR_INTERNET_MESSAGE_ID
     "in_reply_to": MAPI + "0x1042001F",         # PR_IN_REPLY_TO_ID
     "references": MAPI + "0x1039001F",          # PR_INTERNET_REFERENCES
     "sender_smtp": MAPI + "0x5D01001F",         # PR_SENDER_SMTP_ADDRESS (an Exchange sender's SMTP address)
-    "smtp_address": MAPI + "0x39FE001F",        # PR_SMTP_ADDRESS (a recipient's)
 }
 
 # Methods that only read. GetNamespace takes only "MAPI"; GetProperty only PROPERTIES.
@@ -47,7 +47,7 @@ METHODS = frozenset({
     "GetRecurrencePattern", "GetOccurrence",
 })
 # With contacts on (OUTLOOK_READER_ENABLE_CONTACTS=1): resolving a name in memory (never saved) and the address book.
-CONTACT_METHODS = frozenset({"CreateRecipient", "Resolve", "GetExchangeUser", "GetGlobalAddressList"})
+CONTACT_METHODS = frozenset({"CreateRecipient", "Resolve", "GetExchangeUser"})
 
 # Properties that may be read.
 PROPERTIES_READ = frozenset({
@@ -55,14 +55,14 @@ PROPERTIES_READ = frozenset({
     "Folders", "Parent", "FolderPath", "EntryID", "StoreID", "Items", "Count", "DefaultItemType", "UnReadItemCount",
     "Class", "Subject", "SenderName", "SenderEmailAddress", "SenderEmailType", "To", "CC", "BCC", "ReceivedTime",
     "SentOn", "UnRead", "FlagStatus", "Importance", "Categories", "ConversationID", "Body", "HTMLBody", "Attachments",
-    "FileName", "Size", "Type", "Recipients", "Address", "MeetingResponseStatus", "Start", "End", "Location",
+    "FileName", "Size", "Type", "Address", "MeetingResponseStatus", "Start", "End", "Location",
     "Organizer", "AllDayEvent", "RecurrenceState", "IsRecurring", "ReminderMinutesBeforeStart", "PropertyAccessor",
     "Store", "IsDataFileStore", "ExchangeStoreType", "CreationTime", "LastModificationTime", "RequiredAttendees",
     "OptionalAttendees", "Duration", "PatternStartDate", "PatternEndDate", "RecurrenceType",
 })
 CONTACT_PROPERTIES = frozenset({
     "Resolved", "AddressEntry", "PrimarySmtpAddress", "JobTitle", "CompanyName", "Department", "OfficeLocation",
-    "BusinessTelephoneNumber", "MobileTelephoneNumber", "FullName", "Email1Address", "AddressEntries",
+    "BusinessTelephoneNumber", "MobileTelephoneNumber", "FullName", "Email1Address",
 })
 
 # What may be assigned, and where: (attribute, the context that must be open).

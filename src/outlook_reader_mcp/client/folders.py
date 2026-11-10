@@ -7,6 +7,8 @@ to jobs, and of the subfolders it reads as a job's parts) and pages.py (`folders
 
 from __future__ import annotations
 
+from typing import Callable
+
 from ..config import Config
 from ..readonly import ReadOnly
 from . import (CALENDAR, MAIL_ITEM_TYPE, MAX_DEPTH, children, default_store, display_path, namespace, prop,
@@ -15,10 +17,11 @@ from . import (CALENDAR, MAIL_ITEM_TYPE, MAX_DEPTH, children, default_store, dis
 MOST_FOLDERS = 2000
 
 
-def list_folders(outlook: ReadOnly, config: Config) -> dict:
+def list_folders(outlook: ReadOnly, config: Config, tick: Callable[[], None] | None = None) -> dict:
     """Every mail folder the limits allow, in every mailbox (the default one first, named plainly; others as
     "//mailbox/path"), and the default calendar: {"folders": [{"path", "store", "count", "unread"}], "calendar":
-    {"path", "store"} or None when the limits leave it out or the profile has none}."""
+    {"path", "store"} or None when the limits leave it out or the profile has none}. `tick`, when given, is called
+    after each folder Outlook answered for (export.py's stall watch: a long walk of a big mailbox isn't a stall)."""
     ns = namespace(outlook)
     default = default_store(ns)
     found: list[dict] = []
@@ -33,6 +36,8 @@ def list_folders(outlook: ReadOnly, config: Config) -> dict:
             if prop(sub, "DefaultItemType", -1) == MAIL_ITEM_TYPE and config.folder_allowed(path, store, mine):
                 found.append({"path": display_path(path, store, default), "store": store,
                               "count": int(sub.Items.Count or 0), "unread": int(prop(sub, "UnReadItemCount", 0) or 0)})
+            if tick is not None:
+                tick()
             visit(sub, depth + 1)
 
     for root in roots(ns):

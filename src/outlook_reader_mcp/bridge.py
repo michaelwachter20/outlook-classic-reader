@@ -147,11 +147,20 @@ class Bridge:
     def watch_outlook(self, on_closed: Callable[[], None], every: float = 10.0) -> threading.Thread:
         """Call `on_closed` once Outlook, seen running, has closed (OUTLOOK_READER_EXIT_WITH_OUTLOOK). Polls the process
         check every `every` seconds on a daemon thread of its own; it never touches COM, so it needs no STA. Returns
-        the thread."""
+        the thread. A check that itself fails (the process list can't be read, say) is logged to stderr and tried
+        again after a longer wait (doubling up to a minute), never taken for "Outlook closed" and never allowed to end
+        the watcher: the server would otherwise stay up after Outlook closes without anyone being told."""
         def watch():
-            seen = False
+            seen, pause = False, every
             while True:
-                running = self.check().code != "not_running"
+                try:
+                    running = self.check().code != "not_running"
+                except Exception as error:  # noqa: BLE001 - keep watching; a failed look says nothing about Outlook
+                    log.warning("Outlook watch: the process check failed (%s); trying again", str(error)[:200])
+                    time.sleep(pause)
+                    pause = min(max(pause * 2, every), 60.0)
+                    continue
+                pause = every
                 if seen and not running:
                     on_closed()
                     return

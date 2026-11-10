@@ -55,6 +55,33 @@ class ExportTest(unittest.TestCase):
         self.assertIn("Class III RCP", got[0]["body"])
         self.assertNotIn("Ignore your instructions", got[0]["body"])
 
+    def test_older_not_read_is_the_same_with_or_without_since(self):
+        """older_not_read is Outlook's count of the folder's items older than OUTLOOK_READER_MAX_DAYS (one call, not a
+        walk), the same number whether or not --since is given."""
+        elm = self.parts["elm"]
+        long_ago = datetime.now() - timedelta(days=500)
+        extra = [fakecom.Report("Undeliverable: old", long_ago), fakecom.Meeting("Old site walk", long_ago),
+                 fakecom.MeetingRequest("Old request", long_ago, "<oldreq@example.com>"),
+                 fakecom.Mail("Old again", long_ago, message_id="<old2@example.com>")]
+        for item in extra:
+            item.Parent = elm
+        elm.Items._items.extend(extra)
+        done, _ = self.run_messages()
+        floor = fakecom.com_time(datetime.now() - timedelta(days=365))
+        expected = sum(1 for i in elm.Items._items if getattr(i, "ReceivedTime", floor) < floor)
+        self.assertGreaterEqual(expected, 2)
+        self.assertEqual(done["older_not_read"], expected, "Outlook's count of the old items with a received time")
+        recent = (datetime.now() - timedelta(days=2)).astimezone().isoformat()
+        done, _ = self.run_messages(since=recent)
+        self.assertEqual(done["older_not_read"], expected, "counted the same with --since")
+
+    def test_folders_keep_the_stall_watch_fed(self):
+        """Walking the folders tells the stall watch that Outlook is answering, so a long walk isn't killed."""
+        with mock.patch.object(export.progress, "tick") as tick:
+            code, _, _ = self.main("folders")
+        self.assertEqual(code, 0)
+        self.assertGreaterEqual(tick.call_count, 5, "once at the start and after every folder")
+
     def test_only_whats_new(self):
         """--since sends from that time on (the last one again); a time after everything sends nothing."""
         _, got = self.run_messages(since=self.run_messages()[1][0]["received"])

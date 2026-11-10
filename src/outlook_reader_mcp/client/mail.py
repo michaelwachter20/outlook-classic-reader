@@ -122,11 +122,22 @@ def clean_query(query: str) -> str:
     return words
 
 
+def _shows(item: ReadOnly, words: str) -> bool:
+    """True when `words` are in what the reader shows of this message: its subject, its sender's name, or its body
+    as get_mail gives it (HTML turned into the text a person saw). Outlook's own plain-text body, which its search
+    reads, also holds text the sender hid; a message found only by that is not a match, so a search can't be used
+    to probe for words the reader never shows."""
+    seen = " ".join([sanitize.field(prop(item, "Subject"), 1000), sanitize.field(prop(item, "SenderName"), 300),
+                     sanitize.body_text(prop(item, "Body"), prop(item, "HTMLBody"))])
+    return " ".join(words.split()).casefold() in " ".join(seen.split()).casefold()
+
+
 def search_mails(outlook: ReadOnly, config: Config, query: str, folder: str | None = None, days: int | None = None,
                  limit: int | None = None) -> dict:
     """Messages of a folder (default the Inbox) from the last `days` days whose subject, sender or body has `query`.
-    The words are cleaned first (clean_query: ReaderError when none are left), then matched by Outlook's own DASL
-    LIKE search inside the date-restricted list."""
+    The words are cleaned first (clean_query: ReaderError when none are left), matched by Outlook's own DASL LIKE
+    search inside the date-restricted list (which also reads text a sender hid in an HTML mail), and each hit is then
+    checked against what get_mail shows (`_shows`), so only visible words match."""
     words = clean_query(query)
     ns = namespace(outlook)
     target, path = mail_folder(ns, config, folder)
@@ -142,6 +153,8 @@ def search_mails(outlook: ReadOnly, config: Config, query: str, folder: str | No
         when = received(item)
         if when is not None and when < since:
             break
+        if not _shows(item, words):
+            continue
         found.append(summary(item, path, store))
         if len(found) >= limit:
             break

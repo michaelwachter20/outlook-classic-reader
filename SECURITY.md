@@ -9,7 +9,7 @@ What the reader guarantees, how, and what it can't.
 2. **A read-only wall** (`readonly.py`). Every Outlook object is held as a `ReadOnly` proxy. It passes only listed read
    methods (`GetNamespace("MAPI")`, `GetDefaultFolder`, `GetFolderFromID`, `GetItemFromID`, `GetRootFolder`, `Item`,
    `Restrict`, `Sort`, `GetFirst`, `GetNext`, a recurring meeting's `GetRecurrencePattern` and `GetOccurrence`, and
-   `PropertyAccessor.GetProperty` for six named properties) and listed properties. Anything else raises before Outlook
+   `PropertyAccessor.GetProperty` for five named properties) and listed properties. Anything else raises before Outlook
    is asked, and so does every assignment, but one: `IncludeRecurrences = True` on the calendar's in-memory list,
    inside `list_events` only (below). Objects that come back are wrapped too, and a proxy can't be copied or pickled.
 3. **The source is checked** (`tests/test_static.py`): any mention of a write method (Send, Delete, Move, Copy, Save,

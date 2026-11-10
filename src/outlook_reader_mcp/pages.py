@@ -21,7 +21,8 @@ from .client import account, folders
 
 def main(argv: list[str] | None = None) -> int:
     """Run the page named by argv[0] ("check" or "folders") and print its answer. Exit codes: 0 done, 1 a bad setting
-    or Outlook busy, 2 no such page, 3 Outlook can't be read (closed, New Outlook only, or not Microsoft's)."""
+    or Outlook busy or any other failure (one plain line, no traceback), 2 no such page, 3 Outlook can't be read
+    (closed, New Outlook only, or not Microsoft's)."""
     argv = sys.argv[1:] if argv is None else argv
     verb = argv[0] if argv else ""
     if verb not in ("check", "folders"):
@@ -56,6 +57,13 @@ def main(argv: list[str] | None = None) -> int:
         return 3
     except Busy as error:
         print(str(error))
+        return 1
+    except Exception as error:  # noqa: BLE001 - a plain line for the page, never a traceback (ReaderError included)
+        # Project Analyzer shows the last line printed when the exit code isn't 0, and a traceback as "something went
+        # wrong inside Project Analyzer": so one sentence, on one line.
+        reason = " ".join(str(error).split())[:300] or type(error).__name__
+        print(f"Outlook couldn't be read: {reason}")
+        audit.record(f"page.{verb}", {}, error=reason)
         return 1
     finally:
         bridge.close()

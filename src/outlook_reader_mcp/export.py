@@ -19,7 +19,8 @@ person moved from one subfolder of a job to another is known to have moved.
 An item that can't be read (Outlook refuses one property of it) is one line {"skipped": entry_id, "subject",
 "error"}; the others still come. Undeliverable reports are left out. The last line is {"done": true, "count",
 "newest", "known", "skipped", "older_not_read"} (how many weren't sent because they were known, couldn't be read,
-or are older than OUTLOOK_READER_MAX_DAYS). Project Analyzer takes a reading as finished only on that line. An error
+or are older than OUTLOOK_READER_MAX_DAYS: Outlook's count of the folder's older items, the same with or without
+--since). Project Analyzer takes a reading as finished only on that line. An error
 is one line {"error": "...", "code": "not_running" | "new_outlook" | "unsigned" | "no_folder" | "failed"} and a
 non-zero exit code (3 when Outlook isn't running).
 
@@ -166,19 +167,26 @@ def since_time(text: str | None, config: configuration.Config) -> datetime:
     return max(when, floor)
 
 
+def count_older(target: ReadOnly, floor: datetime) -> int:
+    """How many items in the folder were received before `floor`, the OUTLOOK_READER_MAX_DAYS limit, and so are
+    never read. The same whether or not --since is given. Outlook's own count of a restricted list: it costs one
+    call however big the folder is (walking the old items to keep mail only would run on every sync), so it can
+    include the odd report or meeting item, and Outlook compares to the minute."""
+    return int(target.Items.Restrict(f"[ReceivedTime] < '{jet_date(floor)}'").Count or 0)
+
+
 def messages(outlook: ReadOnly, config: configuration.Config, folder: str, since: str | None, limit: int | None,
              known: set[str] | None = None) -> dict:
     """Print the folder's messages, oldest first: those from `since` on, less those whose Message-ID is in `known`.
-    Returns the "done" line's counts."""
+    Returns the "done" line's counts; `older_not_read` is the folder's items older than
+    OUTLOOK_READER_MAX_DAYS (never read), counted the same with or without `since`."""
     ns = namespace(outlook)
     target, path = mail_folder(ns, config, folder)
     start = since_time(since, config)
     floor = cutoff(config.max_days)
     # Outlook compares to the minute: a minute early, then exactly here.
     items = target.Items.Restrict(f"[ReceivedTime] >= '{jet_date(start - timedelta(minutes=1))}'")
-    older = 0
-    if not since:
-        older = max(0, int(target.Items.Count or 0) - int(items.Count or 0))
+    older = count_older(target, floor)
     items.Sort("[ReceivedTime]", False)
     done = {"count": 0, "newest": None, "known": 0, "skipped": 0, "older_not_read": older}
     known = known or set()
@@ -258,7 +266,8 @@ def main(argv: list[str] | None = None) -> int:
     _watch_for_stall(STALL_SECONDS)
     try:
         if args.verb == "folders":
-            found = bridge.call(lambda outlook: list_folders(outlook, config))["folders"]
+            progress.tick()
+            found = bridge.call(lambda outlook: list_folders(outlook, config, progress.tick))["folders"]
             for folder in found:
                 emit({"path": folder["path"], "store": folder["store"], "count": folder["count"]})
             emit({"done": True, "count": len(found)})

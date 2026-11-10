@@ -90,19 +90,23 @@ class Items(Writes):
                          reverse=bool(descending))
 
     def Restrict(self, text):
-        """Keeps all items, but for "[ReceivedTime] >= 'date'" (in this computer's short-date format), which it applies
-        as Outlook does when it can read the date. Items without a received time are kept."""
+        """Keeps all items, but for "[ReceivedTime] >= 'date'" or "< 'date'" (in this computer's short-date format),
+        which it applies as Outlook does when it can read the date. Items without a received time are kept by >=
+        and left out by <."""
         self.filters.append(text)
         if self.IncludeRecurrences and self._endless:
             out = Items([], self._endless)
             out.IncludeRecurrences = True
         else:
             items = self._items
-            since = re.match(r"\[ReceivedTime\] >= '([^']+)'", text)
+            since = re.match(r"\[ReceivedTime\] (>=|<) '([^']+)'", text)
             if since:
                 try:
-                    floor = com_time(datetime.strptime(since.group(1), "%m/%d/%Y %I:%M %p"))
-                    items = [i for i in items if getattr(i, "ReceivedTime", floor) >= floor]
+                    floor = com_time(datetime.strptime(since.group(2), "%m/%d/%Y %I:%M %p"))
+                    if since.group(1) == ">=":
+                        items = [i for i in items if getattr(i, "ReceivedTime", floor) >= floor]
+                    else:   # "<": an item without a received time isn't older than anything
+                        items = [i for i in items if getattr(i, "ReceivedTime", floor) < floor]
                 except ValueError:
                     pass   # another date format: keep them all
             out = Items(items)

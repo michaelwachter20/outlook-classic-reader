@@ -53,6 +53,12 @@ class ViewTest(unittest.TestCase):
 
 @unittest.skipUnless(HAVE_MCP, "needs the mcp package (the reader's own Python)")
 class ServerTest(unittest.TestCase):
+    def setUp(self):
+        fakecom.CALLED.clear()
+
+    def tearDown(self):
+        self.assertEqual(fakecom.CALLED, [], "a write method reached the fake Outlook")
+
     def build(self, environ=None):
         """The server over a Bridge attached to the fake Outlook."""
         from outlook_reader_mcp.bridge import Bridge

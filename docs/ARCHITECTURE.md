@@ -99,7 +99,7 @@ could pass for a marker is defused, and bodies and notes go out between `UNTRUST
 | No mail content in the audit log | `audit.safe_params` (search words as a length) | `test_text.test_audit_keeps_no_content`, `test_export.test_main` |
 | Views only show and only call read tools | `ui/*.html` | `test_server.ViewTest` |
 
-The test classes that read through the fake Outlook (`test_readonly`, `test_client`, `test_export`) clear
+The test classes that read through the fake Outlook (`test_readonly`, `test_client`, `test_export`, `test_pages`, and the bridge and server classes) clear
 `fakecom.CALLED` and check in `tearDown` that no write method was called. The static test is the belt to the proxy's braces: it also covers code the tests never run. Python can't make
 an object truly private; the proxy keeps tool arguments and mistakes away from Outlook's write side, and the static
 test keeps the package's own code from trying (SECURITY.md).

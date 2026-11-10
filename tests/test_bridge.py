@@ -30,8 +30,12 @@ class ProcessCheckTest(unittest.TestCase):
     def test_signature_of_a_real_file(self):
         """The real Authenticode check runs offline without failing, and an unsigned script has no signer."""
         import sys
-        self.assertIsNotNone(outlook_process.signer_of(sys.executable) or True)
         self.assertIsNone(outlook_process.signer_of(__file__), "a script isn't signed")
+        signer = outlook_process.signer_of(sys.executable)
+        if signer is None:
+            self.skipTest("this Python's own program file isn't validly signed, so there is no signer to read")
+        self.assertIsInstance(signer, str)
+        self.assertTrue(signer.strip(), "a signed file names its signer")
 
 
 class BridgeTest(unittest.TestCase):
@@ -98,6 +102,29 @@ class BridgeTest(unittest.TestCase):
             bridge.call(lambda outlook: 1 / 0)
         self.assertEqual(bridge.call(lambda outlook: outlook.Name), "Outlook")
         self.assertEqual(fakecom.CALLED, [])
+
+    def test_watch_survives_a_failed_check(self):
+        """A process check that raises is not "Outlook closed" and doesn't end the watcher: it keeps watching, and
+        still calls on_closed once Outlook, seen running, has closed."""
+        answers = iter([RuntimeError("process list unavailable"), Status("ok"), OSError("again"), Status("ok"),
+                        Status("not_running", outlook_process.MESSAGES["not_running"])])
+
+        def check():
+            answer = next(answers)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        closed = threading.Event()
+        watcher = Bridge(check=check, timeout=5)
+        self.addCleanup(watcher.close)
+        thread = watcher.watch_outlook(closed.set, every=0.01)
+        self.assertTrue(closed.wait(5), "the watcher died on a failed check, or never saw Outlook close")
+        thread.join(5)
+        self.assertFalse(thread.is_alive())
+
+    def tearDown(self):
+        self.assertEqual(fakecom.CALLED, [], "a write method reached the fake Outlook")
 
 
 if __name__ == "__main__":

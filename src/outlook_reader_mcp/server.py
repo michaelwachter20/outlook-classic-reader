@@ -126,8 +126,8 @@ def build(config: Config, bridge: Bridge | None = None) -> FastMCP:
 
     @tool("outlook_search_mails", "Search messages in a folder", ui="mail-list")
     async def outlook_search_mails(query: str, folder: str | None = None, days: int = 30, limit: int = 20) -> dict:
-        """Messages of a folder (default the Inbox) from the last `days` days whose subject, sender or text contains
-        the words in `query` (letters, digits and simple punctuation)."""
+        """Messages of a folder (default the Inbox) from the last `days` days whose subject, sender or text (as
+        outlook_get_mail shows it) contains the words in `query` (letters, digits and simple punctuation)."""
         params = {"query": query, "folder": folder, "days": days, "limit": limit}
         return await run("outlook_search_mails", params,
                          lambda o: mail.search_mails(o, config, query, folder, days, limit))

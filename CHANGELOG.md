@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Search finds a message only by text `outlook_get_mail` shows (subject, sender, visible body), not by hidden HTML text.
+- `export.py messages`: `older_not_read` is Outlook's count of the folder's items older than OUTLOOK_READER_MAX_DAYS,
+  the same with or without `--since` (it was only counted on a first read).
+- `export.py folders` keeps the stall watch fed during a long folder walk.
+- A Project Analyzer page shows a one-line message when Outlook can't be read, instead of a traceback.
+- The OUTLOOK_READER_EXIT_WITH_OUTLOOK watcher survives a failed check and keeps watching (with backoff).
+- Narrower read-only allow-list: unused recipient and address-book reads removed.
+- Tests: every class that touches the fake Outlook checks no write method was called; the signature test asserts.
+
 ## v0.1.0 (2026-11-05)
 
 First version.
