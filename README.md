@@ -56,7 +56,13 @@ system settings > Environment Variables*), they also limit what Project Analyzer
 
 ## Installing
 
-**As a Project Analyzer plug-in** (it then also reads Outlook folders matched to jobs):
+**As a Project Analyzer plug-in** (it then also reads Outlook folders matched to jobs): double-click
+**`Install.bat`** in this folder. It finds Project Analyzer (beside this folder, or it asks where), says what it will
+do, and asks before installing. Then it copies the plug-in into Project Analyzer, sets up its own Python with its
+packages from pypi.org, and, if you say yes, lets Claude use it. Run it again to update. `Install.bat --check` only
+says what it would do.
+
+The same by hand, from Project Analyzer's folder:
 
 ```bash
 python analyze.py plugins install "C:\Tools\outlook-classic-reader"

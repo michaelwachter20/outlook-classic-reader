@@ -38,6 +38,7 @@ exist, every Outlook object is held through a read-only proxy, and a test reads 
 | `ui/*.html` | The MCP App views: show results as text, call only read tools |
 | `plugin.json` | The Project Analyzer plug-in manifest: pages, `mcp_server` (with `job_folders_env`), `mail_source` |
 | `skills/outlook-reader/SKILL.md` | How an AI should use the tools |
+| `Install.bat`, `install.py` | The double-click installer: finds Project Analyzer and runs its `plugins install / setup / claude` after asking. Outside the package, never touches Outlook; standard library only |
 | `tests/` | `fakecom.py` (a made-up Outlook in memory that records any write call) and the unit tests |
 | `docs/MANUAL_TESTS.md` | The checklist with a real Outlook Classic, for a person |
 

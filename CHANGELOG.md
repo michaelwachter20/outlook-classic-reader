@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **`Install.bat`**: double-click to install the reader into Project Analyzer, with no commands to type. It finds
+  Project Analyzer beside this folder (or asks where it is), asks first, then runs Project Analyzer's own `plugins
+  install`, `plugins setup` and, if wanted, `plugins claude`. Running it again updates the plug-in. `--check` only
+  says what it would do. `install.py` holds the steps; `tests/test_install.py` tests them.
 - Search finds a message only by text `outlook_get_mail` shows (subject, sender, visible body), not by hidden HTML text.
 - `export.py messages`: `older_not_read` is Outlook's count of the folder's items older than OUTLOOK_READER_MAX_DAYS,
   the same with or without `--since` (it was only counted on a first read).

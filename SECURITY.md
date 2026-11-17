@@ -82,6 +82,9 @@ The views show mail as text only (never as HTML), make no links, and can call on
   socket pair inside the process to wake itself; it is never bound to an address or connected anywhere.
 - **Persistence:** nothing is installed or scheduled; the only file written is the audit log. The Project Analyzer
   export reads attachments in memory (`PropertyAccessor`, `PR_ATTACH_DATA_BIN`), never `SaveAsFile`, and writes nothing.
+- **The installer** (`Install.bat`, `install.py`, outside the package) never touches Outlook. It only runs Project
+  Analyzer's own `analyze.py plugins install / setup / claude` after asking: those copy the plug-in into Project
+  Analyzer's plug-ins folder, make its `.venv` with packages from pypi.org, and add it to Claude's settings.
 
 ## Outlook's own protection stays on
 
