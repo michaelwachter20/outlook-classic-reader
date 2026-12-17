@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Outlook closing or restarting during a read is told plainly.** pywin32 often hides the disconnect behind a bare
+  `AttributeError` ("GetNamespace.GetDefaultFolder"), which reached the caller as that; only the next read recovered.
+  After any failed read the bridge now asks the connection a cheap question (Outlook's name): when it doesn't answer,
+  the connection is dropped, and the caller hears "Outlook Classic is not running" if Outlook is closed, or, if it was
+  restarted, gets its answer from the read done once more on a fresh connection (a read changes nothing). A mistake
+  while Outlook is fine still reaches the caller as it is, read once. The same fix was made in outlook-classic-mcp,
+  which this reader's tools are modelled on.
+
 - **`Install.bat`**: double-click to install the reader into Project Analyzer, with no commands to type. It finds
   Project Analyzer beside this folder (or asks where it is), asks first, then runs Project Analyzer's own `plugins
   install`, `plugins setup` and, if wanted, `plugins claude`. Running it again updates the plug-in. `--check` only

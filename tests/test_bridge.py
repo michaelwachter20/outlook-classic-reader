@@ -88,6 +88,76 @@ class BridgeTest(unittest.TestCase):
         bridge.call(lambda outlook: outlook.Name)
         self.assertEqual(self.attached, 2, "attached again once Outlook is back")
 
+    def lively_bridge(self):
+        """A Bridge whose Outlook can "go away" (self.gone): then every property, Name included, raises a bare
+        AttributeError, as pywin32's dynamic dispatch does once Outlook has closed or restarted under it. Each attach
+        is a fresh, live connection."""
+        test = self
+        self.gone = False
+
+        class Connection:
+            def __getattr__(self, name):
+                if test.gone:
+                    raise AttributeError(f"GetNamespace.{name}")
+                return getattr(test.raw, name)
+
+        bridge = self.bridge()
+
+        def attach():
+            self.attached += 1
+            self.gone = False
+            return ReadOnly(Connection())
+
+        bridge.attach = attach
+        return bridge
+
+    def test_outlook_closed_during_a_read_is_said(self):
+        """Outlook closing in the middle of a read: the caller hears "Outlook Classic is not running", not the bare
+        AttributeError pywin32 hides the disconnect behind."""
+        bridge = self.lively_bridge()
+        bridge.call(lambda outlook: outlook.Name)
+
+        def read(outlook):
+            self.gone = True
+            self.status = Status("not_running", outlook_process.MESSAGES["not_running"])
+            return outlook.Session
+
+        with self.assertRaises(NotAvailable) as said:
+            bridge.call(read)
+        self.assertEqual(said.exception.code, "not_running")
+        self.assertIsNone(bridge.app, "the dead connection is dropped")
+
+    def test_outlook_restarted_during_a_read_is_read_again(self):
+        """Outlook restarted in the middle of a read: the read is done once more on a fresh connection (a read changes
+        nothing, so doing it again is safe), and the caller gets its answer."""
+        bridge = self.lively_bridge()
+        tries = []
+
+        def read(outlook):
+            tries.append(1)
+            if len(tries) == 1:
+                self.gone = True        # restarted: the old connection is dead, Outlook is running again
+            return outlook.Name
+
+        self.assertEqual(bridge.call(read), "Outlook")
+        self.assertEqual((len(tries), self.attached), (2, 2), "read once more, on a second connection")
+        self.assertEqual(fakecom.CALLED, [])
+
+    def test_a_mistake_with_outlook_fine_is_not_read_again(self):
+        """An AttributeError while the connection still answers is the read's own mistake: it reaches the caller as it
+        is, the read isn't done twice, and the connection is kept."""
+        bridge = self.lively_bridge()
+        tries = []
+
+        def read(outlook):
+            tries.append(1)
+            raise AttributeError("NoSuchThing")
+
+        with self.assertRaises(AttributeError):
+            bridge.call(read)
+        self.assertEqual((len(tries), self.attached), (1, 1))
+        self.assertIsNotNone(bridge.app)
+
     def test_slow_outlook(self):
         """A call past the timeout answers Busy, pointing at Outlook's own security question."""
         bridge = self.bridge(timeout=0.2)

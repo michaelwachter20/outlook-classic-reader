@@ -69,9 +69,15 @@ class Bridge:
     # --- on the STA thread -------------------------------------------------------------------------------------
 
     def _loop(self) -> None:
-        """The STA thread: take (function, future) jobs one at a time until `close` puts None. A COM error that means
-        Outlook has gone drops the connection, and the check decides whether the caller hears NotAvailable (Outlook
-        closed) or the error itself. A job its caller gave up on (cancelled) is skipped."""
+        """The STA thread: take (function, future) jobs one at a time until `close` puts None. A read that fails
+        because Outlook went away under it drops the connection: when Outlook is closed the caller hears NotAvailable;
+        when it's running again (restarted during the read) the read is done once more on a fresh connection, which
+        is safe because a read changes nothing. Any other error reaches the caller as it is. A job its caller gave up
+        on (cancelled) is skipped.
+
+        "Went away" is a COM error that says so (_connection_lost), or any error at all after which the connection no
+        longer answers (_answers): pywin32 often hides the disconnect behind a bare AttributeError
+        ("GetNamespace.GetDefaultFolder"), which used to reach the caller as that, and only the next read recovered."""
         pythoncom = None
         try:
             pythoncom, _ = _com()
@@ -87,16 +93,25 @@ class Bridge:
                 continue
             try:
                 future.set_result(function(self._outlook()))
+                continue
             except BaseException as error:  # noqa: BLE001 - handed back to the caller
-                if _connection_lost(error):
-                    self.app = None
+                failed = error
+            if not isinstance(failed, NotAvailable) and (_connection_lost(failed) or not self._answers()):
+                self.app = None
+                try:
+                    status = self.check()
+                except Exception:  # noqa: BLE001 - the thread must outlive a failed check, or every call waits
+                    status = None
+                if status is not None and not status.ok:
+                    failed = NotAvailable(status.code, status.message)
+                elif status is not None:
+                    # Outlook is running again: it was restarted during the read. Once more, on a fresh connection.
                     try:
-                        status = self.check()
-                    except Exception:  # noqa: BLE001 - the thread must outlive a failed check, or every call waits
-                        status = None
-                    if status is not None and not status.ok:
-                        error = NotAvailable(status.code, status.message)
-                future.set_exception(error)
+                        future.set_result(function(self._outlook()))
+                        continue
+                    except BaseException as again:  # noqa: BLE001 - handed back to the caller
+                        failed = again
+            future.set_exception(failed)
         if pythoncom is not None:
             self.app = None
             pythoncom.CoUninitialize()
@@ -115,6 +130,17 @@ class Bridge:
                 self.app = None
         self.app = self.attach()
         return self.app
+
+    def _answers(self) -> bool:
+        """Whether the kept connection still answers a cheap read (Outlook's Name). True when there is none: then
+        nothing was lost (the failure came before attaching, or was Outlook being closed, already said)."""
+        if self.app is None:
+            return True
+        try:
+            self.app.Name
+            return True
+        except Exception:  # noqa: BLE001 - any failure here means the connection is gone
+            return False
 
     def attach(self) -> ReadOnly:
         """GetActiveObject("Outlook.Application"), wrapped read-only. Never starts Outlook."""
