@@ -56,11 +56,16 @@ system settings > Environment Variables*), they also limit what Project Analyzer
 
 ## Installing
 
-**As a Project Analyzer plug-in** (it then also reads Outlook folders matched to jobs): double-click
-**`Install.bat`** in this folder. It finds Project Analyzer (beside this folder, or it asks where), says what it will
-do, and asks before installing. Then it copies the plug-in into Project Analyzer, sets up its own Python with its
-packages from pypi.org, and, if you say yes, lets Claude use it. Run it again to update. `Install.bat --check` only
-says what it would do.
+You need Windows, Outlook Classic and [Python 3.12](https://www.python.org/downloads/). On this repository's
+[Releases page](https://github.com/michaelwachter20/outlook-classic-reader/releases), download the latest
+`outlook-classic-reader-vX.Y.Z.zip` and unzip it.
+
+**As a [Project Analyzer](https://github.com/michaelwachter20/project-analyzer) plug-in** (it then also reads Outlook
+folders matched to jobs): double-click **`Install.bat`** in the unzipped folder. It finds Project Analyzer (beside
+this folder, as a `project-analyzer` checkout or a `project-analyzer-vX.Y.Z` release folder, or it asks where), says
+what it will do, and asks before installing. Then it copies the plug-in into Project Analyzer, sets up its own Python with its
+packages from pypi.org, and, if you say yes, lets Claude use it. To update, unzip the new release and run its
+Install.bat the same way. `Install.bat --check` only says what it would do.
 
 The same by hand, from Project Analyzer's folder:
 
@@ -121,6 +126,21 @@ python -m unittest discover -s tests -t tests
 Run with `src` and `tests` on `PYTHONPATH` (or from the plug-in's own Python after `pip install -e .`). A made-up
 Outlook in memory (`tests/fakecom.py`) records any write call; every test ends by checking there was none. The server
 tests need the `mcp` package. [docs/MANUAL_TESTS.md](docs/MANUAL_TESTS.md) is the checklist with a real Outlook.
+
+## Publishing a release
+
+For the maintainer. Pushing a version tag builds the download and publishes it on the Releases page by itself
+([.github/workflows/release.yml](.github/workflows/release.yml)); the zip holds the paths in
+[release_files.txt](release_files.txt), no tests.
+
+1. Set the version in **three** places, all the same: `pyproject.toml`, `plugin.json` and
+   `src/outlook_reader_mcp/__init__.py`. Give CHANGELOG.md a `## v0.1.2 (date)` section: it becomes the release's
+   notes.
+2. Run the tests and commit.
+3. In GitHub Desktop, *History*, right-click that commit, *Create Tag...*, name it `v0.1.2`; then *Push origin*.
+4. The repository's *Actions* tab shows the build; a minute later the release is on the Releases page. A tag that
+   doesn't match all three versions, or a CHANGELOG without its section, stops the build before anything is
+   published.
 
 ## Credits
 

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.1.1 (2026-12-18)
 
 - **Outlook closing or restarting during a read is told plainly.** pywin32 often hides the disconnect behind a bare
   `AttributeError` ("GetNamespace.GetDefaultFolder"), which reached the caller as that; only the next read recovered.

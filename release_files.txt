@@ -1,0 +1,14 @@
+# What the release zip holds, one path per line (a file or a whole folder), read by .github/workflows/release.yml.
+# The reader and its documents only: no tests, no developer guides. Install.bat (with install.py) installs the unzipped
+# folder into Project Analyzer as a plug-in (plugin.json), whose Python is set up from pyproject.toml; skills\ is the
+# guide an AI app reads to use the reader's tools. tests/test_release.py checks every path here is in the repository.
+plugin.json
+pyproject.toml
+src
+skills
+Install.bat
+install.py
+README.md
+SECURITY.md
+CHANGELOG.md
+LICENSE

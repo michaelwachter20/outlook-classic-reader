@@ -1,0 +1,83 @@
+# Builds the download package and publishes a GitHub Release whenever a version tag (v0.1.1, v0.2.0 ...) is pushed.
+# The zip contains exactly the paths listed in release_files.txt (no tests, no developer guides).
+#
+# Maintainer steps (GitHub Desktop): set the version in pyproject.toml, plugin.json and
+# src/outlook_reader_mcp/__init__.py (all three the same), give CHANGELOG.md a "## v<version> (date)" section, run the
+# tests and commit; History tab -> right-click the commit -> Create Tag "v<version>"; Push origin. Check the run under
+# the repository's Actions tab.
+#
+# How it works: one job on GitHub's Ubuntu runner. It checks out the tagged commit (Install.bat keeps its Windows line
+# endings: .gitattributes), checks the three versions match the tag, copies each path in release_files.txt into
+# dist/outlook-classic-reader-<tag>/, zips that folder, and creates the GitHub Release <tag> with the zip attached and
+# that version's CHANGELOG section as its notes. If a release for the tag already exists, only the zip is replaced
+# (--clobber). Nothing is tested here: the tests run on the maintainer's PC before the tag.
+name: Release package
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write   # needed to create the release and upload the zip
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the tagged code
+        uses: actions/checkout@v4
+
+      # The version is kept in three places; all must be the tag's, or nothing is released.
+      - name: Tag matches the version
+        run: |
+          py=$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml)
+          manifest=$(python3 -c 'import json; print(json.load(open("plugin.json", encoding="utf-8"))["version"])')
+          code=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/outlook_reader_mcp/__init__.py)
+          for found in "$py" "$manifest" "$code"; do
+            if [ "v${found}" != "${GITHUB_REF_NAME}" ]; then
+              echo "::error::Tag ${GITHUB_REF_NAME} doesn't match the version (pyproject.toml ${py}, plugin.json ${manifest}, __init__.py ${code})."
+              exit 1
+            fi
+          done
+
+      # The notes are the lines between "## <tag> " and the next "## " heading of CHANGELOG.md
+      - name: Release notes from CHANGELOG
+        run: |
+          awk -v head="## ${GITHUB_REF_NAME} " 'index($0, head) == 1 { found = 1; next } /^## / { found = 0 } found' \
+            CHANGELOG.md > section.md
+          if ! grep -q '[^[:space:]]' section.md; then
+            echo "::error::CHANGELOG.md has no section for ${GITHUB_REF_NAME}."
+            exit 1
+          fi
+          needs=$(python3 -c 'import json; print(json.load(open("plugin.json", encoding="utf-8")).get("analyzer", ""))')
+          cat > notes.md <<EOF
+          **Install:** download \`outlook-classic-reader-${GITHUB_REF_NAME}.zip\` below, unzip it, and double-click
+          **Install.bat** in the unzipped folder: it installs the reader into
+          [Project Analyzer](https://github.com/michaelwachter20/project-analyzer) (version ${needs#>=} or newer), asking
+          first. Needs Windows, Outlook Classic and Python 3.12. To update, do the same with the new zip.
+
+          EOF
+          cat section.md >> notes.md
+
+      - name: Build the zip from release_files.txt
+        run: |
+          name="outlook-classic-reader-${GITHUB_REF_NAME}"
+          mkdir -p "dist/${name}"
+          grep -v '^\s*#' release_files.txt | sed '/^\s*$/d' | while read -r item; do
+            cp -r --parents "$item" "dist/${name}/"
+          done
+          find "dist/${name}" -name '__pycache__' -prune -exec rm -rf {} +
+          (cd dist && zip -qr "${name}.zip" "${name}")
+          echo "Built dist/${name}.zip with $(find "dist/${name}" -type f | wc -l) files"
+
+      - name: Publish the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "${GITHUB_REF_NAME}" > /dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" "dist/outlook-classic-reader-${GITHUB_REF_NAME}.zip" --clobber
+          else
+            gh release create "${GITHUB_REF_NAME}" "dist/outlook-classic-reader-${GITHUB_REF_NAME}.zip" \
+              --title "Outlook Classic Reader ${GITHUB_REF_NAME}" --notes-file notes.md --verify-tag
+          fi

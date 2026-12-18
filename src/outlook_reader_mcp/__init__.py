@@ -3,4 +3,4 @@ source Project Analyzer reads job folders through. See README.md, SECURITY.md an
 
 `__version__` is shown by outlook_whoami; keep it equal to pyproject.toml's and plugin.json's version."""
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
