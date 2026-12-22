@@ -45,6 +45,8 @@ class FindAnalyzer(unittest.TestCase):
         make_analyzer(self.home / "project-analyzer-v0.3.4")
         make_analyzer(self.home / "project-analyzer-v0.3.5")
         self.assertEqual(installer.find_analyzer(None, self.reader).name, "project-analyzer-v0.3.5")
+        make_analyzer(self.home / "project-analyzer-v0.10.0")
+        self.assertEqual(installer.find_analyzer(None, self.reader).name, "project-analyzer-v0.10.0")
 
     def test_a_folder_without_plugins_is_not_it(self):
         (self.home / "project-analyzer").mkdir()

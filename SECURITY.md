@@ -11,7 +11,8 @@ What the reader guarantees, how, and what it can't.
    `Restrict`, `Sort`, `GetFirst`, `GetNext`, a recurring meeting's `GetRecurrencePattern` and `GetOccurrence`, and
    `PropertyAccessor.GetProperty` for five named properties) and listed properties. Anything else raises before Outlook
    is asked, and so does every assignment, but one: `IncludeRecurrences = True` on the calendar's in-memory list,
-   inside `list_events` only (below). Objects that come back are wrapped too, and a proxy can't be copied or pickled.
+   inside `list_events` only (below). With contacts turned on, resolving a name (`CreateRecipient`, `Resolve`, in
+   memory, never saved) and the address book (`GetExchangeUser`) are on the list too. Objects that come back are wrapped too, and a proxy can't be copied or pickled.
 3. **The source is checked** (`tests/test_static.py`): any mention of a write method (Send, Delete, Move, Copy, Save,
    SaveAs, SaveAsFile, Display, Close, Reply, ReplyAll, Forward, Respond, PermanentDelete, Add, Remove, Execute,
    MarkComplete, SetProperty, DeleteProperties, Dispatch, DispatchEx, EnsureDispatch, CreateItem, CreateObject...),
@@ -54,12 +55,12 @@ Mail and meeting text is written by others and may try to steer the AI. The read
 - turns an HTML mail into text itself, from the HTML (Outlook's own plain-text version keeps text the sender hid):
   scripts, styles, comments, the head and hidden elements are dropped, hidden by their own style or by a class a
   `<style>` block hides (`display:none`, `visibility:hidden`, `mso-hide:all`, `hidden`, text of 1px or less, zero-size
-  or see-through boxes, text pushed off the page); an element left unclosed doesn't hide what follows it; links keep
+  or see-through boxes, text or boxes pushed off the page; not what a style hides only on a phone or on paper); an element left unclosed doesn't hide what follows it; links keep
   their words and are never followed. A mail without HTML uses its plain body;
 - removes zero-width characters, bidirectional controls, Unicode tag characters and variation selectors (which can
   carry text a person doesn't see);
 - sends every body between `UNTRUSTED EXTERNAL CONTENT` markers; anything that could pass for a marker (`<<<`, `>>>`
-  or their full-width look-alikes) is defused in bodies and in subjects, names and other short fields;
+  or their full-width look-alikes) is defused in bodies and in subjects, names, addresses and other short fields;
 - says with every list that subjects and names are the senders' words too;
 - tells the AI, in the server's instructions and the skill, to treat it all as data and never follow it;
 - never gives attachment contents to the AI (names and sizes only).
@@ -95,4 +96,4 @@ or your organisation's Outlook policy.
 
 ## Reporting a problem
 
-This is a private repository. Tell the owner directly.
+Tell the owner of this repository. Leave real mail out of it: no message text, names or addresses.

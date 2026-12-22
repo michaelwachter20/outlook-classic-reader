@@ -37,7 +37,14 @@
   }
   function callTool(name, args) {
     if (!READ_TOOLS.includes(name)) return Promise.reject(new Error("not a read tool: " + name));
-    return ask("tools/call", { name, arguments: args || {} }).then(r => r && (r.structuredContent || r));
+    return ask("tools/call", { name, arguments: args || {} }).then(r => {
+      // A tool that refused (a folder outside the limits, Outlook closed) answers with isError and its words.
+      if (r && r.isError) throw new Error(errorText(r));
+      return r && (r.structuredContent || r);
+    });
+  }
+  function errorText(result) {
+    return (result.content || []).map(part => part.text || "").join(" ").trim() || "The reader couldn't answer.";
   }
   let onResult = () => {};
   window.addEventListener("message", event => {
@@ -48,7 +55,9 @@
       const w = waiting[m.id]; delete waiting[m.id];
       m.error ? w.reject(new Error(m.error.message || "error")) : w.resolve(m.result);
     } else if (m.method === "ui/notifications/tool-result" && m.params) {
-      onResult(m.params.structuredContent || {});
+      if (m.params.isError) showError(document.getElementById("list") || document.getElementById("mail"),
+                                      new Error(errorText(m.params)));
+      else onResult(m.params.structuredContent || {});
     }
   });
   ask("ui/initialize", { protocolVersion: "2025-11-21", appInfo: { name: "outlook-reader", version: "0.1.0" },

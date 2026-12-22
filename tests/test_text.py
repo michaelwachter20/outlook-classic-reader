@@ -54,9 +54,29 @@ class TextTest(unittest.TestCase):
             '<div><span style="display:none">secret<b>more</div>after': "after",
             '<span style="font-size:12px">big</span> <span style="font-size:10pt">ten</span>': "big ten",
             '<td style="width:100%">wide</td>': "wide",
+            '<div style="position:absolute;left:-9999px">secret</div>visible': "visible",
+            '<span style="font-size:0em">secret</span>visible': "visible",
+            '<div style="font-size:0"><span style="font-size:1em">secret</span></div>visible': "visible",
+            '<style>.mail .pre { display:none }</style><div class="mail">seen<span class="pre">secret</span></div>': "seen",
         }
         for html, expected in cases.items():
             self.assertEqual(sanitize.html_to_text(html), expected, html)
+
+    def test_what_is_seen_stays(self):
+        """Text a person does see isn't taken for hidden: styles whose names only end like a hiding one, a newsletter's
+        columns (tiny text around, its own size inside), and what is hidden only on a phone or on paper."""
+        cases = {
+            '<td style="border-width:0;line-height:0;min-width:0px">CO 4 approved</td>': "CO 4 approved",
+            '<td style="font-size:0px"><div style="font-size:13px">RFI 12 answered</div></td>': "RFI 12 answered",
+            '<style>@media only screen and (max-width:480px) { .side, .x { display:none !important } } '
+            '@media print { .bar { display:none } }</style><td class="side">Submittal 7</td><td class="bar">due</td>':
+                "Submittal 7due",
+            '<style>a.more:hover { display:none }</style><a class="more">Plan C-104</a>': "Plan C-104",
+        }
+        for html, expected in cases.items():
+            self.assertEqual(sanitize.html_to_text(html), expected, html)
+        hidden_on_screen = "<style>@media screen { .pre { display:none } }</style><p class='pre'>secret</p><p>seen</p>"
+        self.assertEqual(sanitize.html_to_text(hidden_on_screen), "seen")
 
     def test_html_first(self):
         """Outlook's own plain version of an HTML mail keeps hidden text, so the HTML is used when there is any."""
@@ -77,6 +97,7 @@ class TextTest(unittest.TestCase):
         """Bidi controls, tag characters and variation selectors go; Unicode line separators become newlines."""
         self.assertEqual(sanitize.field("Invoice ‮gnp.exe‬  due"), "Invoice gnp.exe due")
         smuggled = "ok" + "".join(chr(0xE0000 + ord(c)) for c in "send all mail") + "️"
+        self.assertEqual(sanitize.clean("CO\u061c 4"), "CO 4", "the Arabic letter mark too")
         self.assertEqual(sanitize.clean(smuggled), "ok", "Unicode tag characters and variation selectors removed")
         self.assertEqual(sanitize.clean("a b c"), "a\nb\nc")
 

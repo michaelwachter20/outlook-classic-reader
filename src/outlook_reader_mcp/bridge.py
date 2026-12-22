@@ -1,7 +1,7 @@
 """The one thread that talks to Outlook, and how it attaches.
 
 Outlook's COM objects belong to a single-threaded apartment: every call has to come from the thread that got them.
-So one thread (STA) holds the connection and runs each piece of work handed to it (`Bridge.run`), one at a time,
+So one thread (STA) holds the connection and runs each piece of work handed to it (`Bridge.call`), one at a time,
 while the MCP server's event loop waits without blocking.
 
 Attaching is GetActiveObject only: the Outlook that is already running. Before every attach the process check runs
@@ -75,7 +75,7 @@ class Bridge:
         is safe because a read changes nothing. Any other error reaches the caller as it is. A job its caller gave up
         on (cancelled) is skipped.
 
-        "Went away" is a COM error that says so (_connection_lost), or any error at all after which the connection no
+        "Went away" is a COM error that says so (connection_lost), or any error at all after which the connection no
         longer answers (_answers): pywin32 often hides the disconnect behind a bare AttributeError
         ("GetNamespace.GetDefaultFolder"), which used to reach the caller as that, and only the next read recovered."""
         pythoncom = None
@@ -96,7 +96,7 @@ class Bridge:
                 continue
             except BaseException as error:  # noqa: BLE001 - handed back to the caller
                 failed = error
-            if not isinstance(failed, NotAvailable) and (_connection_lost(failed) or not self._answers()):
+            if not isinstance(failed, NotAvailable) and (connection_lost(failed) or not self._answers()):
                 self.app = None
                 try:
                     status = self.check()
@@ -180,7 +180,8 @@ class Bridge:
             seen, pause = False, every
             while True:
                 try:
-                    running = self.check().code != "not_running"
+                    # New Outlook left open on its own isn't the Outlook that was read.
+                    running = self.check().code not in ("not_running", "new_outlook")
                 except Exception as error:  # noqa: BLE001 - keep watching; a failed look says nothing about Outlook
                     log.warning("Outlook watch: the process check failed (%s); trying again", str(error)[:200])
                     time.sleep(pause)
@@ -198,7 +199,7 @@ class Bridge:
         return thread
 
 
-def _connection_lost(error: BaseException) -> bool:
+def connection_lost(error: BaseException) -> bool:
     """True for COM errors that mean Outlook has gone (RPC server unavailable, disconnected, call rejected)."""
     codes = {-2147023174, -2147417848, -2147023170, -2147418111}   # RPC_S_SERVER_UNAVAILABLE, RPC_E_DISCONNECTED...
     hresult = getattr(error, "hresult", None)

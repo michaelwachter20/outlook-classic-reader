@@ -16,12 +16,13 @@ import re
 from .. import sanitize
 from ..config import Config
 from ..readonly import PROPERTIES, ReadOnly
-from . import (KINDS, ReaderError, allowed_folder, count, cutoff, iso, item_by_id, jet_date, local, mail_folder,
+from . import (KINDS, ReaderError, allowed_folder, count, cutoff, gone, iso, item_by_id, jet_date, local, mail_folder,
                namespace, prop, walk, window)
 
-# Words searched for: letters, digits, spaces and a few marks, at most 100 characters. Quotes and the LIKE wildcards
-# can't get through, so the words can't change the shape of Outlook's query.
-_SEARCH = re.compile(r"[^\w\s\-.@#&/,:+]", re.UNICODE)
+# Words searched for: letters, digits, spaces and a few marks, at most 100 characters. Quotes and the % wildcard can't
+# get through, so the words can't change the shape of Outlook's query; an apostrophe (O'Brien) goes into the query as
+# LIKE's "any one character", and _shows then checks the message really has it.
+_SEARCH = re.compile(r"[^\w\s\-.@#&/,:+']", re.UNICODE)
 SEARCH_CHARS = 100
 LOOK_FACTOR = 4   # look at most this many times `limit` items, so a filter that matches little can't run on
 # Said with every list: subjects and names come from the senders too, not only bodies.
@@ -41,7 +42,8 @@ def sender_address(item: ReadOnly) -> str:
 def header(item: ReadOnly, name: str) -> str:
     """One internet header id (message_id, in_reply_to, references), "" when the message has none."""
     try:
-        return str(item.PropertyAccessor.GetProperty(PROPERTIES[name]) or "").strip()
+        value = sanitize.clean(str(item.PropertyAccessor.GetProperty(PROPERTIES[name]) or ""))
+        return re.sub(r"\s+", " ", value).strip()
     except Exception:  # noqa: BLE001 - a message without it
         return ""
 
@@ -56,7 +58,7 @@ def attachments(item: ReadOnly) -> list[dict]:
     """The attachments' names, sizes and kinds: never their contents."""
     found = []
     atts = prop(item, "Attachments", None)
-    for i in range(1, (atts.Count if atts is not None else 0) + 1):
+    for i in range(1, (int(prop(atts, "Count", 0)) if atts is not None else 0) + 1):
         att = atts.Item(i)
         found.append({"name": sanitize.field(prop(att, "FileName"), 260), "size": int(prop(att, "Size", 0) or 0),
                       "type": int(prop(att, "Type", 0) or 0)})
@@ -87,7 +89,7 @@ def store_of(folder: ReadOnly) -> str:
 def list_mails(outlook: ReadOnly, config: Config, folder: str | None = None, days: int | None = None,
                limit: int | None = None, unread_only: bool = False) -> dict:
     """The newest messages of a folder (default the Inbox), received in the last `days` days, newest first: {"folder",
-    "days", "messages": [summary...], "note"}. `days` and `limit` are capped by the configured limits; ReaderError for
+    "days", "unread_only", "messages": [summary...], "note"}. `days` and `limit` are capped by the configured limits; ReaderError for
     a folder that isn't there, isn't mail, or is outside the limits."""
     ns = namespace(outlook)
     target, path = mail_folder(ns, config, folder)
@@ -107,19 +109,25 @@ def list_mails(outlook: ReadOnly, config: Config, folder: str | None = None, day
         found.append(summary(item, path, store))
         if len(found) >= limit:
             break
-    return {"folder": path, "days": days, "messages": found, "note": UNTRUSTED_NOTE}
+    return {"folder": path, "days": days, "unread_only": bool(unread_only), "messages": found, "note": UNTRUSTED_NOTE}
 
 
 def clean_query(query: str) -> str:
     """Words to search for, safe inside Outlook's query.
 
     >>> clean_query("RFI 12' OR 1=1 --%")
-    'RFI 12 OR 11 --'
+    "RFI 12' OR 11 --"
     """
-    words = re.sub(r"\s+", " ", _SEARCH.sub("", sanitize.clean(str(query or "")))).strip()[:SEARCH_CHARS]
-    if not words:
+    words = _plain_quotes(sanitize.clean(str(query or "")))
+    words = re.sub(r"\s+", " ", _SEARCH.sub("", words)).strip()[:SEARCH_CHARS]
+    if not re.search(r"[^\s'_]", words):   # nothing but what matches any character
         raise ReaderError("Give some words to search for.")
     return words
+
+
+def _plain_quotes(text: str) -> str:
+    """Text with the curly apostrophes Word types ("O\u2019Brien") as plain ones."""
+    return text.replace("\u2019", "'").replace("\u2018", "'")
 
 
 def _shows(item: ReadOnly, words: str) -> bool:
@@ -129,7 +137,7 @@ def _shows(item: ReadOnly, words: str) -> bool:
     to probe for words the reader never shows."""
     seen = " ".join([sanitize.field(prop(item, "Subject"), 1000), sanitize.field(prop(item, "SenderName"), 300),
                      sanitize.body_text(prop(item, "Body"), prop(item, "HTMLBody"))])
-    return " ".join(words.split()).casefold() in " ".join(seen.split()).casefold()
+    return " ".join(words.split()).casefold() in " ".join(_plain_quotes(seen).split()).casefold()
 
 
 def search_mails(outlook: ReadOnly, config: Config, query: str, folder: str | None = None, days: int | None = None,
@@ -145,8 +153,9 @@ def search_mails(outlook: ReadOnly, config: Config, query: str, folder: str | No
     days, limit = window(days, config, 30), count(limit, config)
     since = cutoff(days)
     recent = target.Items.Restrict(f"[ReceivedTime] >= '{jet_date(since)}'")
+    asked = words.replace("'", "_")
     fields = ("urn:schemas:httpmail:subject", "urn:schemas:httpmail:fromname", "urn:schemas:httpmail:textdescription")
-    matching = recent.Restrict("@SQL=" + " OR ".join(f"\"{f}\" LIKE '%{words}%'" for f in fields))
+    matching = recent.Restrict("@SQL=" + " OR ".join(f"\"{f}\" LIKE '%{asked}%'" for f in fields))
     matching.Sort("[ReceivedTime]", True)
     found = []
     for item in walk(matching, limit * LOOK_FACTOR):
@@ -172,10 +181,16 @@ def get_mail(outlook: ReadOnly, config: Config, entry_id: str, store_id: str | N
     if when is not None and when < cutoff(config.max_days):
         raise ReaderError(f"That message is older than {config.max_days} days (OUTLOOK_READER_MAX_DAYS).")
     out = summary(item, path, store_id or store_of(item.Parent))
-    body = sanitize.limit(sanitize.body_text(prop(item, "Body"), prop(item, "HTMLBody")), config.max_body_chars)
+    try:
+        body = sanitize.body_text(prop(item, "Body", strict=True), prop(item, "HTMLBody", strict=True))
+        body = sanitize.limit(body, config.max_body_chars)
+    except Exception as error:  # noqa: BLE001 - said, or the message would look empty
+        if gone(item):
+            raise
+        body = f"(Outlook wouldn't give this message's text: {' '.join(str(error).split())[:150]})"
     out.update(
-        from_address=sender_address(item), to=sanitize.field(prop(item, "To"), 2000),
+        from_address=sanitize.field(sender_address(item), 320), to=sanitize.field(prop(item, "To"), 2000),
         cc=sanitize.field(prop(item, "CC"), 2000), sent=iso(prop(item, "SentOn", None)),
-        conversation_id=str(prop(item, "ConversationID")), message_id=header(item, "message_id"),
+        conversation_id=str(prop(item, "ConversationID")), message_id=sanitize.field(header(item, "message_id"), 998),
         attachment_list=attachments(item), body=sanitize.wrap_untrusted(body, "email body"), note=UNTRUSTED_NOTE)
     return out

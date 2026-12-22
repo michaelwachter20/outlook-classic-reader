@@ -54,9 +54,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     except NotAvailable as error:
         print(f"{error}.")
+        audit.record(f"page.{verb}", {}, error=str(error))
         return 3
     except Busy as error:
         print(str(error))
+        audit.record(f"page.{verb}", {}, error=str(error))
         return 1
     except Exception as error:  # noqa: BLE001 - a plain line for the page, never a traceback (ReaderError included)
         # Project Analyzer shows the last line printed when the exit code isn't 0, and a traceback as "something went

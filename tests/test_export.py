@@ -126,6 +126,61 @@ class ExportTest(unittest.TestCase):
         self.assertEqual((broken["subject"], done["skipped"]), ("Broken one", 1))
         self.assertIn("CO 4 approved", subjects, "the items after the odd ones still come")
 
+    def test_an_item_that_wont_say_its_class(self):
+        """An item Outlook won't even say the kind of is skipped and counted, not left out without a word."""
+        class Shy(fakecom.Mail):
+            asked = 0
+
+            @property
+            def Class(self):
+                Shy.asked += 1
+                if Shy.asked == 1:
+                    raise RuntimeError("The operation failed.")
+                return 43
+
+            @Class.setter
+            def Class(self, value):
+                pass
+
+        shy = Shy("Shy one", datetime.now() - timedelta(days=2))
+        shy.Parent = self.parts["elm"]
+        self.parts["elm"].Items._items.append(shy)
+        done, got = self.run_messages()
+        self.assertEqual((done["skipped"], [m["subject"] for m in got if "skipped" in m]), (1, ["Shy one"]))
+
+    def test_outlook_gone_halfway(self):
+        """Outlook going away while a message is read ends that reading (no blank body is sent). Read again from the
+        start, as the bridge does once Outlook is back, what went out already isn't sent twice, and is counted."""
+        co4 = self.parts["co4"]
+
+        class Gone:
+            """An item after Outlook closed: pywin32 says AttributeError for everything."""
+
+            EntryID, away = co4.EntryID, True
+
+            def __getattr__(self, name):
+                if Gone.away and name in ("Body", "Class"):
+                    raise AttributeError(name)
+                return getattr(co4, name)
+
+        items = self.parts["elm"].Items._items
+        items[items.index(co4)] = Gone()
+        sent, out = {}, io.StringIO()
+        with redirect_stdout(out), self.assertRaises(AttributeError):
+            export.messages(self.app, self.config, "Inbox/Projects/Elm St", None, None, None, sent)
+        self.assertEqual([m["subject"] for m in lines(out.getvalue())], ["RE: RFI 12 pipe class"])
+        Gone.away = False
+        with redirect_stdout(io.StringIO()) as out:
+            done = export.messages(self.app, self.config, "Inbox/Projects/Elm St", None, None, None, sent)
+        self.assertEqual([m["subject"] for m in lines(out.getvalue())], ["CO 4 approved"])
+        self.assertEqual(done["count"], 2)
+
+    def test_known_ids_are_utf8(self):
+        """The Message-IDs handed in are read as UTF-8, whatever this Windows' own code page."""
+        with mock.patch.object(export.sys, "stdin", io.TextIOWrapper(io.BytesIO("<Pe\u00f1a@example.com>\n".encode()),
+                                                                     encoding="cp1252")):
+            self.assertEqual(export.read_known(), {"<pe\u00f1a@example.com>"})
+
     def test_attachments_too_big_together(self):
         """Once a message's attachments pass MAX_MESSAGE_BYTES, the rest are named, not read."""
         many = [fakecom.Attachment(f"part {i}.bin", b"", size=40 * 1024 * 1024) for i in range(4)]

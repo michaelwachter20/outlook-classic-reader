@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -42,10 +43,13 @@ def is_analyzer(folder: Path) -> bool:
 
 def candidates(here: Path = HERE) -> list[Path]:
     """Where Project Analyzer usually is, relative to this folder: the checkout beside it, then release folders beside
-    it (`project-analyzer-v0.3.5`), the newest name first."""
+    it (`project-analyzer-v0.3.5`), the newest version first (v0.10.0 before v0.9.0)."""
+    def version(folder: Path) -> list[int]:
+        return [int(n) for n in re.findall(r"\d+", folder.name)]
+
     parent = here.parent
     found = [parent / "project-analyzer"]
-    found += sorted((p for p in parent.glob("project-analyzer-*") if p.is_dir()), key=lambda p: p.name, reverse=True)
+    found += sorted((p for p in parent.glob("project-analyzer-*") if p.is_dir()), key=lambda p: (version(p), p.name), reverse=True)
     return found
 
 

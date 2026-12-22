@@ -27,6 +27,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 from typing import Iterator
 
+from ..bridge import connection_lost
 from ..config import Config, folder_key, split_mailbox
 from ..readonly import ReadOnly
 
@@ -51,16 +52,28 @@ def namespace(outlook: ReadOnly) -> ReadOnly:
 def prop(item: ReadOnly, name: str, default="", strict: bool = False):
     """A property of an item, or `default` when this kind of item hasn't got it (pywin32 says so with AttributeError).
     Outlook failing to give one it has (a COM error) is also `default`, unless `strict`: then it is raised, for what a
-    message can't do without (its body), so the message is skipped and asked for again rather than kept without it."""
+    message can't do without (its body), so the message is skipped and asked for again rather than kept without it.
+    Outlook gone away under the read is always raised: every value would be "" from then on."""
     try:
         value = getattr(item, name)
     except AttributeError:
+        if gone(item):   # pywin32 often says a lost connection this way too
+            raise
         return default
-    except Exception:  # noqa: BLE001 - Outlook failing on one property
-        if strict:
+    except Exception as error:  # noqa: BLE001 - Outlook failing on one property
+        if strict or connection_lost(error):
             raise
         return default
     return default if value is None else value
+
+
+def gone(item: ReadOnly) -> bool:
+    """True when an item answers nothing any more (every Outlook object has a Class): Outlook closed or restarted."""
+    try:
+        item.Class
+        return False
+    except Exception:  # noqa: BLE001 - whatever it says, it doesn't answer
+        return True
 
 
 def children(folder: ReadOnly) -> Iterator[ReadOnly]:
@@ -112,14 +125,30 @@ def find_folder(ns: ReadOnly, path: str) -> ReadOnly:
     for root in roots(ns):
         if relative_path(root)[1].lower() != wanted and (store or wanted):
             continue
-        here = root
-        for part in parts:
-            here = next((f for f in children(here) if str(f.Name).strip().lower() == part), None)
-            if here is None:
-                break
+        here = _inside(root, parts)
         if here is not None:
             return here
     raise ReaderError(f"Outlook has no folder {path!r}. outlook_list_folders shows the folders the reader may read.")
+
+
+def _inside(folder: ReadOnly, parts: list[str]) -> ReadOnly | None:
+    """The folder `parts` (lower case) lead to inside `folder`, or None. A folder's own name can hold a "/" ("CO 4/5"),
+    which its path shows as it is or as Outlook writes it there ("CO 4%2F5"): it takes as many parts as its name has."""
+    for sub in children(folder):
+        name = str(sub.Name)
+        names = [folder_key(name)]
+        if re.search(r"[/\\%]", name):
+            names.append(folder_key(str(sub.FolderPath or "").rsplit("\\", 1)[-1]))
+        for wanted in names:
+            own = wanted.split("/")
+            if parts[:len(own)] != own:
+                continue
+            if len(own) == len(parts):
+                return sub
+            found = _inside(sub, parts[len(own):])
+            if found is not None:
+                return found
+    return None
 
 
 def allowed_folder(config: Config, folder: ReadOnly, ns: ReadOnly) -> str:

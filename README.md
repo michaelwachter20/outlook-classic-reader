@@ -1,7 +1,7 @@
 # Outlook Classic Reader
 
 A strictly **read-only** MCP server for the Outlook Classic that is open on this Windows computer, and the mail source
-[Project Analyzer](../project-analyzer) reads each job's Outlook folder through.
+[Project Analyzer](https://github.com/michaelwachter20/project-analyzer) reads each job's Outlook folder through.
 
 - It **only reads**. It can't send, reply, forward, move, delete, mark read or unread, flag, save attachments, or change
   the calendar, a folder, a rule or a setting: that code doesn't exist here, every Outlook object is reached through a

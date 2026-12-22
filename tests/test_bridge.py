@@ -193,6 +193,15 @@ class BridgeTest(unittest.TestCase):
         thread.join(5)
         self.assertFalse(thread.is_alive())
 
+    def test_new_outlook_left_open_is_outlook_closed(self):
+        """Outlook Classic closed while New Outlook stays open: the watcher says closed, as nothing is left to read."""
+        answers = iter([Status("ok"), Status("new_outlook", outlook_process.MESSAGES["new_outlook"])])
+        closed = threading.Event()
+        watcher = Bridge(check=lambda: next(answers), timeout=5)
+        self.addCleanup(watcher.close)
+        watcher.watch_outlook(closed.set, every=0.01)
+        self.assertTrue(closed.wait(5))
+
     def tearDown(self):
         self.assertEqual(fakecom.CALLED, [], "a write method reached the fake Outlook")
 

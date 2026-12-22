@@ -43,7 +43,7 @@
   document.getElementById("refresh").addEventListener("click", () => {
     const again = shown.query
       ? callTool("outlook_search_mails", { query: shown.query, folder: shown.folder, days: shown.days })
-      : callTool("outlook_list_mails", { folder: shown.folder, days: shown.days });
+      : callTool("outlook_list_mails", { folder: shown.folder, days: shown.days, unread_only: !!shown.unread_only });
     again.then(render).catch(error => showError(list, error));
   });
 </script>

@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+From a full review of the code. Nothing new to learn: the same tools, reading more reliably.
+
+- **Text a person sees is no longer dropped as hidden.** `border-width:0`, `line-height:0` and the like were taken for a
+  zero-size box; a newsletter's columns (text of size 0 around, its own size inside) and what a style hides only on a
+  phone or on paper went too. Text moved off the page, and text of `0em`, are now dropped, as they should have been.
+- **Outlook closing while a message is read never stores a blank one.** Every value read "" from then on. The reading
+  now ends, or goes on once Outlook is back, without sending again what already went out.
+- **Folders with a "/" in their name** ("CO 4/5") are found.
+- Search takes an apostrophe: "O'Brien" is found, typed with a straight or a curly one.
+- A message whose text Outlook won't give says so in `outlook_get_mail`, instead of looking empty. In the export, an item
+  that won't even say what kind it is counts as skipped, instead of being left out without a word.
+- The sender's address and the Message-ID are cleaned like the other short fields (no look-alike marker gets through).
+- The calendar keeps to OUTLOOK_READER_MAX_DAYS when the start is near its end, and for a series that begins after it;
+  a window over the night the clocks change starts and ends at midnight.
+- Message-IDs handed to the export are read as UTF-8.
+- OUTLOOK_READER_EXIT_WITH_OUTLOOK also works when New Outlook stays open. A page that couldn't reach Outlook is in the
+  audit log too.
+- The views show a refusal as an error (they showed an empty list), and Refresh keeps "unread only".
+- `Install.bat` picks the newest Project Analyzer by version (v0.10.0 over v0.9.0).
+
 ## v0.1.1 (2026-12-18)
 
 - **Outlook closing or restarting during a read is told plainly.** pywin32 often hides the disconnect behind a bare

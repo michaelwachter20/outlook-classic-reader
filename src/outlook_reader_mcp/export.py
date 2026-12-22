@@ -54,8 +54,8 @@ import time
 from datetime import datetime, timedelta
 
 from . import audit, config as configuration, sanitize
-from .bridge import Bridge, Busy, NotAvailable
-from .client import KINDS, ReaderError, cutoff, iso, jet_date, mail_folder, namespace, prop, walk
+from .bridge import Bridge, Busy, NotAvailable, connection_lost
+from .client import KINDS, ReaderError, cutoff, gone, iso, jet_date, mail_folder, namespace, prop, walk
 from .client.folders import list_folders
 from .client.mail import header, received, sender_address
 from .readonly import PROPERTIES, ReadOnly
@@ -135,7 +135,7 @@ def message(item: ReadOnly, folder: str) -> dict:
     """One message as a line. Every property through prop(): a meeting item has no Cc, and that's no failure."""
     atts = prop(item, "Attachments", None)
     found, room = [], MAX_MESSAGE_BYTES
-    for i in range(1, (atts.Count if atts is not None else 0) + 1):
+    for i in range(1, (int(prop(atts, "Count", 0, strict=True)) if atts is not None else 0) + 1):
         found.append(attachment(atts.Item(i), room))
         progress.tick()
         if found[-1]["data_b64"]:
@@ -144,7 +144,8 @@ def message(item: ReadOnly, folder: str) -> dict:
         "folder": folder, "entry_id": str(item.EntryID), "message_id": header(item, "message_id"),
         "conversation_id": str(prop(item, "ConversationID")), "in_reply_to": header(item, "in_reply_to"),
         "references": header(item, "references"), "subject": sanitize.field(prop(item, "Subject"), 1000),
-        "from_name": sanitize.field(prop(item, "SenderName"), 300), "from_address": sender_address(item),
+        "from_name": sanitize.field(prop(item, "SenderName"), 300),
+        "from_address": sanitize.field(sender_address(item), 320),
         "to": sanitize.field(prop(item, "To"), 5000), "cc": sanitize.field(prop(item, "CC"), 5000),
         "date": iso(prop(item, "SentOn", None)),
         "received": (received(item) or datetime.now().astimezone()).isoformat(),
@@ -176,8 +177,10 @@ def count_older(target: ReadOnly, floor: datetime) -> int:
 
 
 def messages(outlook: ReadOnly, config: configuration.Config, folder: str, since: str | None, limit: int | None,
-             known: set[str] | None = None) -> dict:
+             known: set[str] | None = None, sent: dict | None = None) -> dict:
     """Print the folder's messages, oldest first: those from `since` on, less those whose Message-ID is in `known`.
+    `sent` ({entry id: when received}) is filled as messages go out: the bridge runs this again from the start when
+    Outlook was restarted meanwhile, and what went out the first time isn't sent twice, but is counted.
     Returns the "done" line's counts; `older_not_read` is the folder's items older than
     OUTLOOK_READER_MAX_DAYS (never read), counted the same with or without `since`."""
     ns = namespace(outlook)
@@ -188,13 +191,16 @@ def messages(outlook: ReadOnly, config: configuration.Config, folder: str, since
     items = target.Items.Restrict(f"[ReceivedTime] >= '{jet_date(start - timedelta(minutes=1))}'")
     older = count_older(target, floor)
     items.Sort("[ReceivedTime]", False)
-    done = {"count": 0, "newest": None, "known": 0, "skipped": 0, "older_not_read": older}
-    known = known or set()
+    known, sent = known or set(), {} if sent is None else sent
+    done = {"count": len(sent), "newest": max(sent.values(), default=None), "known": 0, "skipped": 0,
+            "older_not_read": older}
     for item in walk(items, limit or MOST_MESSAGES):
         progress.tick()
         entry_id = str(prop(item, "EntryID"))
         try:
-            kind = int(prop(item, "Class", 0) or 0)
+            if entry_id and entry_id in sent:
+                continue
+            kind = int(prop(item, "Class", 0, strict=True) or 0)   # refused: skipped and counted, not left out
             if kind not in SENT or kind == REPORT:
                 continue
             when = received(item)
@@ -208,19 +214,24 @@ def messages(outlook: ReadOnly, config: configuration.Config, folder: str, since
                 continue
             line = message(item, path)
         except Exception as error:  # noqa: BLE001 - one item Outlook won't give stops nothing
+            if connection_lost(error) or gone(item):
+                raise   # Outlook went away, not this item: the bridge says so, or reads on once it's back
             done["skipped"] += 1
             emit({"skipped": entry_id, "subject": sanitize.field(prop(item, "Subject"), 200),
                   "error": str(error)[:300] or type(error).__name__})
             continue
         emit(line)
+        sent[entry_id or f"message {len(sent)}"] = line["received"]
         done["count"] += 1
         done["newest"] = max(done["newest"] or line["received"], line["received"])
     return done
 
 
 def read_known() -> set[str]:
-    """The Message-IDs the caller has, from stdin, one per line, compared in lower case."""
-    return {line.strip().lower() for line in sys.stdin if line.strip()}
+    """The Message-IDs the caller has, from stdin, one per line, compared in lower case. UTF-8, as Project Analyzer
+    writes them, whatever this Windows' own code page is: an id with a letter outside it never matched otherwise."""
+    lines = (raw.decode("utf-8", "replace") for raw in sys.stdin.buffer) if hasattr(sys.stdin, "buffer") else sys.stdin
+    return {line.strip().lower() for line in lines if line.strip()}
 
 
 def _watch_for_stall(seconds: float) -> None:
@@ -273,7 +284,8 @@ def main(argv: list[str] | None = None) -> int:
             emit({"done": True, "count": len(found)})
             audit.record("export.folders", params, len(found))
             return 0
-        done = bridge.call(lambda outlook: messages(outlook, config, args.folder, args.since, args.limit, known))
+        sent: dict = {}
+        done = bridge.call(lambda outlook: messages(outlook, config, args.folder, args.since, args.limit, known, sent))
         emit({"done": True, **done})
         audit.record("export.messages", params, done["count"])
         return 0
