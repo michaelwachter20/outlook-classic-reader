@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "outlook-classic-reader"
-version = "0.1.1"
+version = "0.1.2"
 description = "A strictly read-only MCP server for the Outlook Classic open on this computer"
 readme = "README.md"
 license = { file = "LICENSE" }

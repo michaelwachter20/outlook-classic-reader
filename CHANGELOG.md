@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.1.2 (2026-12-24)
 
 From a full review of the code. Nothing new to learn: the same tools, reading more reliably.
 

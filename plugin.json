@@ -1,7 +1,7 @@
 {
   "name": "outlook-classic-reader",
   "title": "Outlook Classic Reader",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Reads the Outlook Classic open on this computer, strictly read-only: for Claude, and for matching Outlook folders to jobs.",
   "analyzer": ">=0.3.3",
   "python": ".venv/Scripts/python.exe",
